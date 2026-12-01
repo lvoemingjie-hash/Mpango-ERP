@@ -1,3 +1,4 @@
+import { isAxiosError } from 'axios';
 import { useEffect, useState, useCallback } from 'react';
 import { inventoryService } from '@/services/inventoryService';
 import { Badge } from '@/components/ui/Badge';
@@ -26,8 +27,14 @@ export function InventoryPage() {
     try {
       const res = await inventoryService.getStocks(1, 50);
       setStocks(res.data.data.items);
-    } catch {
-      setError('Could not load stock levels. Check your connection and try again. If the problem persists, contact support.');
+    } catch (error) {
+      if (isAxiosError(error) && error.response?.status === 403) {
+        setError('You do not have permission to view stock. Ask the Owner if you need access.');
+      } else if (isAxiosError(error) && !error.response && error.code === 'ERR_NETWORK') {
+        setError('Could not reach the server. Check your connection and try again.');
+      } else {
+        setError('Could not load stock levels. Retry, or contact support if the problem persists.');
+      }
     } finally {
       setLoading(false);
     }
@@ -55,7 +62,7 @@ export function InventoryPage() {
 
       {loading && <CardGridSkeleton />}
       {error && (
-        <div className="mt-6 flex items-center gap-3 rounded-md bg-red-50 px-4 py-3 text-sm text-red-700">
+        <div role="alert" className="mt-6 flex items-center gap-3 rounded-md bg-red-50 px-4 py-3 text-sm text-red-700">
           <span>{error}</span>
           <button
             onClick={load}

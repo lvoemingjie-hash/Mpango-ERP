@@ -1,3 +1,4 @@
+import { MemoryRouter } from 'react-router-dom';
 /**
  * U3-D / U4-A Permission gate tests for SKUListPage.
  *
@@ -104,7 +105,7 @@ describe('SKUListPage Import button permission gate', () => {
   it('shows Import button when user has skus:import permission', async () => {
     setUser(['skus:create', 'skus:import'], ['viewer']);
 
-    render(<SKUListPage />);
+    render(<MemoryRouter><SKUListPage /></MemoryRouter>);
 
     await waitFor(() => {
       expect(screen.getByText('Import Catalog SKUs')).toBeInTheDocument();
@@ -114,7 +115,7 @@ describe('SKUListPage Import button permission gate', () => {
   it('shows Import button when user has admin role without skus:import', async () => {
     setUser([], ['admin']);
 
-    render(<SKUListPage />);
+    render(<MemoryRouter><SKUListPage /></MemoryRouter>);
 
     await waitFor(() => {
       expect(screen.getByText('Import Catalog SKUs')).toBeInTheDocument();
@@ -124,7 +125,7 @@ describe('SKUListPage Import button permission gate', () => {
   it('hides Import button when user lacks skus:import and is not admin', async () => {
     setUser(['skus:create'], ['viewer']);
 
-    render(<SKUListPage />);
+    render(<MemoryRouter><SKUListPage /></MemoryRouter>);
 
     await waitFor(() => {
       expect(screen.queryByText('Import Catalog SKUs')).not.toBeInTheDocument();
@@ -134,7 +135,7 @@ describe('SKUListPage Import button permission gate', () => {
   it('hides Import button for unauthenticated user', async () => {
     setNoUser();
 
-    render(<SKUListPage />);
+    render(<MemoryRouter><SKUListPage /></MemoryRouter>);
 
     await waitFor(() => {
       expect(screen.queryByText('Import Catalog SKUs')).not.toBeInTheDocument();
@@ -157,7 +158,7 @@ describe('SKUListPage Add Product gate (U4-A)', () => {
   it('shows Add Product when user has skus:create', async () => {
     setUser(['skus:create'], ['viewer']);
 
-    render(<SKUListPage />);
+    render(<MemoryRouter><SKUListPage /></MemoryRouter>);
 
     await waitFor(() => {
       expect(screen.getByText('Add Product')).toBeInTheDocument();
@@ -169,7 +170,7 @@ describe('SKUListPage Add Product gate (U4-A)', () => {
     // checked 'inventory:write'. Now it checks 'skus:create' correctly.
     setUser(['inventory:write'], ['viewer']);
 
-    render(<SKUListPage />);
+    render(<MemoryRouter><SKUListPage /></MemoryRouter>);
 
     await waitFor(() => {
       expect(screen.queryByText('Add Product')).not.toBeInTheDocument();
@@ -179,7 +180,7 @@ describe('SKUListPage Add Product gate (U4-A)', () => {
   it('shows Add Product for admin (bypass)', async () => {
     setUser([], ['admin']);
 
-    render(<SKUListPage />);
+    render(<MemoryRouter><SKUListPage /></MemoryRouter>);
 
     await waitFor(() => {
       expect(screen.getByText('Add Product')).toBeInTheDocument();
@@ -189,7 +190,7 @@ describe('SKUListPage Add Product gate (U4-A)', () => {
   it('hides Add Product for unauthenticated user', async () => {
     setNoUser();
 
-    render(<SKUListPage />);
+    render(<MemoryRouter><SKUListPage /></MemoryRouter>);
 
     await waitFor(() => {
       expect(screen.queryByText('Add Product')).not.toBeInTheDocument();
@@ -239,7 +240,7 @@ describe('SKUListPage product-centered catalog and action permissions', () => {
 
   it('loads CatalogProduct data and renders multiple packaging options under one product', async () => {
     setUser(['skus:read'], ['viewer']);
-    render(<SKUListPage />);
+    render(<MemoryRouter><SKUListPage /></MemoryRouter>);
 
     expect(await screen.findByRole('heading', { name: 'Premium Rice' })).toBeInTheDocument();
     expect(screen.getByText('RICE-EACH-1')).toBeInTheDocument();
@@ -252,14 +253,14 @@ describe('SKUListPage product-centered catalog and action permissions', () => {
       data: { data: { items: [{ ...product, sellable_units: undefined }] } },
     } as never);
     setUser(['skus:read'], ['viewer']);
-    render(<SKUListPage />);
+    render(<MemoryRouter><SKUListPage /></MemoryRouter>);
 
-    expect(await screen.findByText('No packaging options are available for this product.')).toBeInTheDocument();
+    expect(await screen.findByText(/No packaging options yet/)).toBeInTheDocument();
   });
 
   it('allows add packaging with skus:create but hides update actions', async () => {
     setUser(['skus:read', 'skus:create'], ['viewer']);
-    render(<SKUListPage />);
+    render(<MemoryRouter><SKUListPage /></MemoryRouter>);
 
     await screen.findByRole('heading', { name: 'Premium Rice' });
     expect(screen.getByRole('button', { name: 'Add packaging' })).toBeInTheDocument();
@@ -269,7 +270,7 @@ describe('SKUListPage product-centered catalog and action permissions', () => {
 
   it('allows product and packaging edits with skus:update but hides create actions', async () => {
     setUser(['skus:read', 'skus:update'], ['viewer']);
-    render(<SKUListPage />);
+    render(<MemoryRouter><SKUListPage /></MemoryRouter>);
 
     await screen.findByRole('heading', { name: 'Premium Rice' });
     expect(screen.getByRole('button', { name: 'Edit product' })).toBeInTheDocument();

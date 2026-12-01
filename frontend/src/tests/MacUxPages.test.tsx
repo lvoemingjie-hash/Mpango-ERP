@@ -1,3 +1,5 @@
+import { AxiosError } from 'axios';
+import { InventoryPage } from '@/pages/inventory/InventoryPage';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter } from 'react-router-dom';
@@ -54,6 +56,21 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 describe('Mac dashboard partial failure', () => {
+  beforeEach(() => {
+    const user = useAuthStore.getState().user!;
+    useAuthStore.setState({ user: { ...user, permissions: [...user.permissions, 'dashboards:read'] } });
+  });
+  it('skips KPI and trend for an unauthorized user while preserving other section errors', async () => {
+    const user = useAuthStore.getState().user!;
+    useAuthStore.setState({ user: { ...user, permissions: user.permissions.filter(p => p !== 'dashboards:read') } });
+    vi.mocked(inventoryService.getStocks).mockRejectedValueOnce(new AxiosError('Network Error', 'ERR_NETWORK'));
+    mount(<DashboardPage />);
+    expect(await screen.findByText('Visible customer')).toBeInTheDocument();
+    expect(await screen.findByRole('alert')).toHaveTextContent('Stock: This section could not be loaded');
+    expect(dashboardService.getKpiSummary).not.toHaveBeenCalled();
+    expect(dashboardService.getSalesTrend).not.toHaveBeenCalled();
+    expect(screen.queryByText('Cash received')).not.toBeInTheDocument();
+  });
   it('shows a verified zero separately from pending revenue recognition', async () => {
     vi.mocked(dashboardService.getKpiSummary).mockResolvedValue(envelope({
       currency: 'KES',
@@ -193,4 +210,19 @@ it('gives the modal icon close control a usable accessible name', async () => {
   const close = vi.fn(); mount(<Modal open onClose={close} title="Review"><p>Context</p></Modal>);
   fireEvent.click(await screen.findByRole('button', { name: 'Close dialog' }));
   expect(close).toHaveBeenCalledOnce();
+});
+
+
+describe('Stock fetch error guidance', () => {
+  it.each([
+    [{ isAxiosError: true, response: { status: 403 } }, /do not have permission to view stock/],
+    [new AxiosError('Network Error', 'ERR_NETWORK'), /Check your connection/],
+    [{ isAxiosError: true, response: { status: 500 } }, /Could not load stock levels/],
+  ])('distinguishes the fetch failure %j', async (failure, expected) => {
+    vi.mocked(inventoryService.getStocks).mockRejectedValueOnce(failure);
+    mount(<InventoryPage />);
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent(expected);
+    if (expected.source !== 'Check your connection') expect(alert).not.toHaveTextContent('Check your connection');
+  });
 });

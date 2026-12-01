@@ -1,3 +1,5 @@
+import { StockAdjustmentPage } from '@/pages/inventory/StockAdjustmentPage';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import type { AxiosAdapter, AxiosResponse, InternalAxiosRequestConfig } from 'axios';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen, waitFor } from '@testing-library/react';
@@ -96,11 +98,13 @@ describe('SKU catalog identity HTTP boundary', () => {
       });
     }) as AxiosAdapter;
 
-    render(<SKUListPage />);
+    render(<MemoryRouter><SKUListPage /></MemoryRouter>);
 
     expect(await screen.findByRole('heading', { name: 'Premium Rice' })).toBeInTheDocument();
     expect(screen.getByText('RICE-EACH-1')).toBeInTheDocument();
     expect(screen.getByText('RICE-CASE-12')).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Request opening stock' })).not.toBeInTheDocument();
+    expect(screen.getAllByText(/contact the Owner/)).toHaveLength(2);
     expect(requests).toHaveLength(1);
     expect(requests[0].url).toBe('/catalog-products');
     expect(requests[0].params).toEqual({ page: 1, size: 100 });
@@ -157,4 +161,48 @@ describe('SKU catalog identity HTTP boundary', () => {
       ],
     });
   });
+});
+
+
+it('takes the newly created SKU to the Gain form even when it is outside the first stock page', async () => {
+  seedUser(['skus:read', 'skus:create', 'inventory:read', 'inventory:adjustments:read', 'inventory:adjustments:request']);
+  useAuthStore.setState({ user: { ...useAuthStore.getState().user!, staff_state: 'active' } });
+  const unit = { id: 'new-unit', sku_code: 'FIRST-PACK', is_active: true, unit: 'unit', package_quantity: 1 };
+  const product = { id: 'new-product', name: 'New product', is_active: true, sellable_units: [unit] };
+  let created = false;
+  api.defaults.adapter = async config => {
+    if (config.url === '/catalog-products' && config.method === 'post') {
+      const input = JSON.parse(config.data);
+      expect(input.sellable_units[0].sku_code).toBe(unit.sku_code);
+      created = true;
+      return response(config, { success: true, data: product });
+    }
+    if (config.url === '/catalog-products') {
+      return response(config, { data: { items: created ? [product] : [] } });
+    }
+    if (config.url === '/inventory/stocks') {
+      return response(config, { data: { items: [{ sku_id: 'other-unit', sku_code: 'OTHER', sku_name: 'Other' }] } });
+    }
+    if (config.url === '/inventory/adjustment-requests') {
+      return response(config, { data: { items: [], can_approve: false } });
+    }
+    expect(config.url).toBe('/inventory/adjustment-snapshot/new-unit');
+    return response(config, { data: { sku_id: unit.id, sku_code: unit.sku_code, unit: 'unit',
+      package_quantity: '1', quantity_on_hand: '0', quantity_reserved: '0', stock_revision: 1, policy_version: 1 } });
+  };
+  const user = userEvent.setup();
+  render(<MemoryRouter initialEntries={['/skus']}><Routes>
+    <Route path="/skus" element={<SKUListPage />} />
+    <Route path="/inventory/adjustments" element={<StockAdjustmentPage />} />
+  </Routes></MemoryRouter>);
+  await user.click(await screen.findByRole('button', { name: 'Add Product' }));
+  await user.type(screen.getByLabelText('Product Name'), product.name);
+  await user.type(screen.getByLabelText('SKU Code'), unit.sku_code);
+  await user.click(screen.getByRole('button', { name: 'Save Product' }));
+  await user.click(await screen.findByRole('link', { name: 'Request opening stock' }));
+  expect(screen.getByLabelText('Product')).toHaveValue(unit.id);
+  expect(screen.getByLabelText('Reason type')).toHaveValue('gain');
+  expect(screen.getByRole('button', { name: 'Submit for approval' })).toBeDisabled();
+  await user.click(screen.getByRole('button', { name: 'Load current stock snapshot' }));
+  expect(await screen.findByRole('option', { name: unit.sku_code })).toBeInTheDocument();
 });

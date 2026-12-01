@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { inventoryService } from '@/services/inventoryService';
 import { useAuthStore } from '@/stores/authStore';
 import { can } from '@/utils/permissions';
@@ -11,13 +11,15 @@ export function StockAdjustmentPage() {
   const [stocks,setStocks]=useState<StockView[]>([]);
   const [rows,setRows]=useState<StockAdjustment[]>([]);
   const [canApprove,setCanApprove]=useState(false);
-  const [sku,setSku]=useState(new URLSearchParams(window.location.search).get('sku')||'');
+  const [params]=useSearchParams();
+  const linkedSku=params.get('sku')||'';
+  const [sku,setSku]=useState(linkedSku);
   const [snapshot,setSnapshot]=useState<AdjustmentSnapshot|null>(null);
   const [delta,setDelta]=useState('');
   const [reason,setReason]=useState('');
   const [rejectReasons,setRejectReasons]=useState<Record<string,string>>({});
   const retainedReasons=useRef<Record<string,string>>({});
-  const [kind,setKind]=useState('correction');
+  const [kind,setKind]=useState(linkedSku&&params.get('reason')==='gain'?'gain':'correction');
   const [direct,setDirect]=useState(false);
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState('');
@@ -33,7 +35,15 @@ export function StockAdjustmentPage() {
   async function refreshSnapshot() {
     if(!sku)return;
     setBusy(true);setSnapshot(null);setError('');
-    try {setSnapshot(await inventoryService.getAdjustmentSnapshot(sku));key.current=crypto.randomUUID();}
+    try {
+      const current = await inventoryService.getAdjustmentSnapshot(sku);
+      if (current.sku_id !== sku) {
+        setError('The stock snapshot did not match the selected SKU.');
+        return;
+      }
+      setSnapshot(current);
+      key.current=crypto.randomUUID();
+    }
     catch(e){setError(normalizeApiError(e));}finally{setBusy(false);}
   }
   async function decide(row:StockAdjustment,action:'approve'|'reject'|'withdraw') {
@@ -65,6 +75,8 @@ export function StockAdjustmentPage() {
       <h2 className="text-lg font-semibold">New adjustment</h2>
       <label className="block">Product<select aria-label="Product" className="mt-1 min-h-12 w-full rounded border p-2" value={sku} disabled={busy}
         onChange={e=>{setSku(e.target.value);setSnapshot(null);}}><option value="">Select a product</option>
+        {linkedSku && sku===linkedSku && !stocks.some(stock=>stock.sku_id===linkedSku) &&
+          <option value={linkedSku}>{snapshot?.sku_code ?? 'Selected SKU — load its stock snapshot'}</option>}
         {stocks.map(s=><option key={s.sku_id} value={s.sku_id}>{s.sku_name} · {s.sku_code}</option>)}</select></label>
       <button type="button" disabled={busy||!sku} onClick={()=>void refreshSnapshot()} className="btn-secondary">Load current stock snapshot</button>
       {snapshot&&<div className="rounded bg-gray-50 p-3 text-sm"><p>Unit: {snapshot.unit} · Pack: {snapshot.package_quantity}<br/>

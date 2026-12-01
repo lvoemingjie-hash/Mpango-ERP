@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import {
   ArrowUpTrayIcon,
   CameraIcon,
@@ -37,6 +38,8 @@ export function SKUListPage() {
   const canCreate = can(user, SKU_PERMISSIONS.CREATE);
   const canUpdate = can(user, SKU_PERMISSIONS.UPDATE);
   const canImport = can(user, SKU_PERMISSIONS.IMPORT);
+  const canRequestStock = can(user, 'inventory:adjustments:request')
+    && can(user, 'inventory:adjustments:read') && can(user, 'inventory:read');
   const canUseIntake = canAny(user, [INTAKE_PERMISSIONS.CREATE, INTAKE_PERMISSIONS.UPDATE]);
 
   const load = useCallback(async () => {
@@ -159,6 +162,7 @@ export function SKUListPage() {
               </div>
 
               <div className="p-4 sm:p-5">
+                {!product.is_active && <p className="mb-3 text-sm text-gray-600">Opening stock requires an active product and packaging.</p>}
                 <h3 className="text-xs font-semibold uppercase tracking-wider text-gray-500">Packaging options</h3>
                 <div className="mt-3 divide-y divide-gray-100 rounded-lg border border-gray-200">
                   {(product.sellable_units ?? []).map((unit) => (
@@ -177,15 +181,29 @@ export function SKUListPage() {
                           <p className="text-sm text-gray-900">{unit.is_active ? 'Active' : 'Inactive'}</p>
                         </div>
                       </div>
-                      {canUpdate && (
-                        <button onClick={() => editPackaging(product, unit)} className="self-start text-sm font-medium text-primary-700 sm:self-center">
-                          Edit packaging
-                        </button>
-                      )}
+                      <div className="flex flex-wrap gap-3 text-sm font-medium">
+                        {product.is_active && unit.is_active && unit.id && unit.sku_code && (
+                          canRequestStock
+                            ? <Link className="text-primary-700 underline" to={{
+                                pathname: '/inventory/adjustments',
+                                search: new URLSearchParams({ sku: unit.id, reason: 'gain' }).toString(),
+                              }}>Request opening stock</Link>
+                            : <span className="text-gray-600">For opening stock, contact the Owner or an authorized employee.</span>
+                        )}
+                        {canUpdate && (
+                          <button onClick={() => editPackaging(product, unit)} className="text-primary-700">
+                            Edit packaging
+                          </button>
+                        )}
+                      </div>
                     </div>
                   ))}
+                  {product.is_active && (product.sellable_units ?? []).length > 0 &&
+                    !product.sellable_units.some(unit => unit.is_active && unit.id && unit.sku_code) && (
+                      <p className="p-4 text-sm text-gray-500">Use active packaging with a SKU code before requesting opening stock.</p>
+                    )}
                   {(product.sellable_units ?? []).length === 0 && (
-                    <p className="p-4 text-sm text-gray-500">No packaging options are available for this product.</p>
+                    <p className="p-4 text-sm text-gray-500">No packaging options yet. {canCreate ? 'Add packaging with a SKU code before requesting opening stock.' : 'Ask the Owner or an authorized employee to add packaging with a SKU code.'}</p>
                   )}
                 </div>
               </div>

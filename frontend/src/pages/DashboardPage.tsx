@@ -20,6 +20,8 @@ export function DashboardPage() {
   const user = useAuthStore((s) => s.user);
   const tenantCode = useAuthStore((s) => s.tenantCode);
 
+  const canReadDashboard = can(user, 'dashboards:read');
+
   // Legacy data (orders table + status breakdown)
   const [orders, setOrders] = useState<Order[]>([]);
 
@@ -57,9 +59,14 @@ export function DashboardPage() {
     }
   }, []);
   useEffect(() => {
-    void Promise.allSettled((Object.keys(sectionLabels) as Section[]).map(load));
+    const sections: Section[] = canReadDashboard ? ['summary', 'trend', 'orders', 'stock'] : ['orders', 'stock'];
+    if (!canReadDashboard) {
+      setKpiCards([]);
+      setSalesTrend([]);
+    }
+    void Promise.allSettled(sections.map(load));
     return () => { for (const section of Object.keys(sectionLabels) as Section[]) attempts.current[section]++; };
-  }, [load, tenantCode]);
+  }, [load, tenantCode, user?.id, canReadDashboard]);
   const sectionState = (section: Section) => status[section] === 'loading'
     ? <p role="status" className="text-sm text-gray-500">Loading {sectionLabels[section]}…</p>
     : errors[section] ? <div role="alert" className="my-3 rounded-md bg-amber-50 px-4 py-3 text-sm text-amber-900">
@@ -103,7 +110,8 @@ export function DashboardPage() {
       {sectionState('stock')}
         <div className="space-y-6">
           {/* First-use state: show guidance when there is no data at all */}
-          {Object.values(status).every(s => s === 'success') && orders.length === 0 && kpiCards.length === 0 && salesTrend.length === 0 && (
+          {status.orders === 'success' && status.stock === 'success' &&
+            (!canReadDashboard || (status.summary === 'success' && status.trend === 'success')) && orders.length === 0 && kpiCards.length === 0 && salesTrend.length === 0 && (
             <EmptyState
               icon={HomeIcon}
               title="Welcome to your dashboard"
@@ -112,9 +120,9 @@ export function DashboardPage() {
           )}
 
           {/* KPI Cards */}
-          {sectionState('summary')}
+          {canReadDashboard && sectionState('summary')}
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            {status.summary === 'success' && kpiCards.map((card, i) => (
+            {canReadDashboard && status.summary === 'success' && kpiCards.map((card, i) => (
               <div key={i} className="rounded-xl border border-gray-200 bg-white p-5 shadow-sm">
                 <p className="text-sm font-medium text-gray-500">{card.label}</p>
                 <p className="mt-2 text-2xl font-bold text-gray-900">
@@ -128,7 +136,7 @@ export function DashboardPage() {
 
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
             {/* Sales Trend Chart (Simple CSS Bar Chart) */}
-            <div className="rounded-xl border border-gray-200 bg-white p-6 shadow-sm lg:col-span-2">
+            {canReadDashboard && <div className="rounded-xl border border-gray-200 bg-white p-6 shadow-sm lg:col-span-2">
               <h3 className="mb-6 text-base font-semibold text-gray-900">Sales Trend</h3>
               {sectionState('trend')}
               <div className="flex h-64 items-end gap-2">
@@ -149,7 +157,7 @@ export function DashboardPage() {
                   <span key={i}>{p.date}</span>
                 ))}
               </div>
-            </div>
+            </div>}
 
             {/* Order Status Breakdown */}
             <div className="rounded-xl border border-gray-200 bg-white p-6 shadow-sm">

@@ -39,7 +39,7 @@ export function Header({ drawerOpen = false, hamburgerRef, onToggleDrawer }: Hea
   const roleLabel = Array.isArray(user?.roles) ? user.roles[0] : undefined;
 
   return (
-    <header className="sticky top-0 z-20 flex h-16 shrink-0 items-center gap-3 border-b border-gray-200 bg-white px-4 lg:px-6">
+    <header className="sticky top-0 z-20 grid min-h-16 shrink-0 grid-cols-[auto_minmax(0,1fr)_minmax(0,1fr)] items-center gap-x-3 gap-y-1 border-b border-gray-200 bg-white px-4 py-2 lg:flex lg:h-16 lg:gap-3 lg:px-6 lg:py-0">
       {/* Mobile hamburger (PW1-R4-C1 contract 6/7): <lg only, accessible. */}
       <button
         type="button"
@@ -73,28 +73,7 @@ export function Header({ drawerOpen = false, hamburgerRef, onToggleDrawer }: Hea
         ))}
       </nav>
 
-      {/* Tenant + User Info — min-w-0 + truncate contract (no page clipping).
-          The group may shrink below its content width so the header never
-          forces horizontal overflow at 390px; child min-w-0 + truncate
-          ellipsize instead of clipping the page.
-          R4-C1-R1 (F1): flex-1 + justify-end lets this group and the sibling
-          breadcrumb nav SPLIT the header's free space equally instead of the
-          content-sized basis consuming all of it — at 390px the nav would
-          otherwise collapse to 0px width and become invisible, breaking the
-          frozen harness's visible-first-landmark contract. Content stays
-          right-anchored, so the lg+ desktop look is unchanged. */}
-      <div className="flex min-w-0 flex-1 items-center justify-end gap-2 lg:gap-4">
-        {tenantCode && (
-          <div className="flex min-w-0 items-center gap-1.5 rounded-md bg-primary-50 px-2 py-1 lg:px-2.5">
-            <BuildingOffice2Icon className="h-4 w-4 shrink-0 text-primary-600" />
-            <span
-              className="max-w-[6rem] truncate text-xs font-semibold text-primary-700 sm:max-w-[10rem]"
-              title={tenantCode}
-            >
-              {tenantCode}
-            </span>
-          </div>
-        )}
+      <div className="flex min-w-0 flex-1 items-center justify-end gap-2 lg:order-2 lg:gap-4">
         {user && (
           <div className="flex min-w-0 items-center gap-2">
             <UserCircleIcon className="h-8 w-8 shrink-0 text-gray-400" />
@@ -121,6 +100,15 @@ export function Header({ drawerOpen = false, hamburgerRef, onToggleDrawer }: Hea
           <span className="hidden sm:inline">Logout</span>
         </button>
       </div>
+      {tenantCode && (
+        <div className="col-span-full flex min-w-0 items-start gap-1.5 rounded-md bg-primary-50 px-2 py-1 lg:order-1 lg:items-center lg:px-2.5">
+          <BuildingOffice2Icon className="h-4 w-4 shrink-0 text-primary-600" aria-hidden="true" />
+          <span className="min-w-0 break-all text-xs font-semibold text-primary-700 lg:max-w-[10rem] lg:truncate"
+            title={tenantCode}>
+            {tenantCode}
+          </span>
+        </div>
+      )}
     </header>
   );
 }

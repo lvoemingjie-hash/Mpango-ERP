@@ -176,16 +176,17 @@ describe('PW1-R4-C1 MainLayout responsive + mobile navigation (T1–T11)', () =>
     expect(container.innerHTML).not.toContain('overflow-hidden');
   });
 
-  it('T9: long tenant code, username and breadcrumb adapt via shrink/truncate without deleting information', () => {
+  it('T9: long tenant code has a full-width mobile row while username and breadcrumbs can truncate', () => {
     useAuthStore.setState({
       user: testUser({ full_name: 'A Very Long Wholesaler Operator Full Name' }),
       tenantCode: 'TENANT-CODE-VERY-LONG-1234567890',
     });
     renderApp('/very/deep/long-breadcrumb-path-segment');
 
-    // Long tenant code: full value preserved via title, visually truncated.
+    // Mobile tenant code can wrap in its own row; desktop keeps a bounded badge.
     const tenantBadge = screen.getByText('TENANT-CODE-VERY-LONG-1234567890');
-    expect(tenantBadge.className).toContain('truncate');
+    expect(tenantBadge).toHaveClass('break-all', 'lg:truncate');
+    expect(tenantBadge.parentElement).toHaveClass('col-span-full');
     expect(tenantBadge).toHaveAttribute('title', 'TENANT-CODE-VERY-LONG-1234567890');
 
     // Long username: full value preserved via title, visually truncated.

@@ -124,8 +124,10 @@ describe('Pricing customer context and pagination', () => {
     expect(screen.getByLabelText('Customer price value')).toHaveValue('220');
     expect(screen.queryAllByText(/UGX/)).toHaveLength(0);
     const cells = screen.getAllByRole('cell');
+    expect(screen.getByRole('region', { name: 'SKU prices' })).toHaveAttribute('tabindex', '0');
+    expect(screen.getByRole('rowheader')).toBeInTheDocument();
+    expect(cells[1]).toHaveTextContent('KES 220');
     expect(cells[2]).toHaveTextContent('KES 220');
-    expect(cells[3]).toHaveTextContent('KES 220');
   });
 
   it('preserves unsaved input across unrelated customer list rerenders', async () => {

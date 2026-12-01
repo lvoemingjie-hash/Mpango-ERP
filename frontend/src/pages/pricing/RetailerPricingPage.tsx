@@ -130,11 +130,15 @@ function CustomerPrices({ retailerId, page, changePage }: {
     </div>}
     {!loaded && !error && <p aria-live="polite">Loading prices...</p>}
     {loaded && !error && rows.length === 0 && <p role="status">No sellable units found for the selected customer.</p>}
-    {(rows.length > 0 || error) && <div className="overflow-x-auto rounded-xl border bg-white">
+    {rows.length > 0 && <p id="pricing-scroll-help" className="text-sm text-gray-600 lg:sr-only">
+      Scroll across the table to compare base, customer and effective prices.
+    </p>}
+    {rows.length > 0 && <div role="region" aria-label="SKU prices" aria-describedby="pricing-scroll-help" tabIndex={0}
+      className="overflow-x-auto rounded-xl border bg-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-600">
       <table className="min-w-full text-left text-sm">
         <thead><tr><th className="p-4">Sellable unit</th><th>Base price</th><th>Customer override</th><th>Effective price / source</th></tr></thead>
         <tbody>{rows.map(row => <tr key={row.sku_id + ':' + row.pricing_revision} className="border-t">
-          <td className="p-4">{row.sku_name}<br />{row.sku_code}</td>
+          <th scope="row" className="p-4 font-medium">{row.sku_name}<br />{row.sku_code}</th>
           <td className="p-4"><p>{formatMoney(row.base_price, row.currency)}</p>
             <PriceEditor initial={row.base_price || ''} disabled={busy || !loaded || !writable} saveLabel="Save base price" valueLabel="Base price value"
               save={value => write(() => pricingService.setBasePrice(row.sku_id, value, row.pricing_revision, { localPricingFeedback: true }), true)} /></td>

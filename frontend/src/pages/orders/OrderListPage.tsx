@@ -430,7 +430,12 @@ export function OrderListPage() {
       )}
 
       {!loading && !error && orders.length > 0 && (
-        <div className="mt-6 overflow-hidden rounded-lg border border-gray-200 bg-white">
+        <div className="mt-6">
+          <p id="sales-scroll-help" className="mb-2 text-sm text-gray-600 lg:sr-only">
+            Scroll across the table to see each order’s total and actions.
+          </p>
+          <div role="region" aria-label="Sales orders" aria-describedby="sales-scroll-help" tabIndex={0}
+            className="overflow-x-auto rounded-lg border border-gray-200 bg-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-600">
           <table className="min-w-full divide-y divide-gray-200">
             <thead className="bg-gray-50">
               <tr>
@@ -457,11 +462,11 @@ export function OrderListPage() {
             <tbody className="divide-y divide-gray-200">
               {orders.map((o) => (
                 <tr key={o.id} className="hover:bg-gray-50">
-                  <td className="whitespace-nowrap px-6 py-4 text-sm font-medium text-gray-900">
+                  <th scope="row" className="whitespace-nowrap px-3 py-4 text-left text-sm font-medium text-gray-900 sm:px-6">
                     {o.id.slice(0, 8)}
-                  </td>
-                  <td className="whitespace-nowrap px-6 py-4 text-sm text-gray-500">
-                    {o.retailer_name ?? '--'}
+                  </th>
+                  <td className="min-w-28 max-w-56 break-words px-3 py-4 text-sm text-gray-700 sm:px-6">
+                    {o.retailer_name ?? 'Customer not available'}
                   </td>
                   <td className="whitespace-nowrap px-6 py-4 text-sm text-gray-500">
                     {new Date(o.created_at).toLocaleDateString()}
@@ -565,6 +570,7 @@ export function OrderListPage() {
               ))}
             </tbody>
           </table>
+          </div>
         </div>
       )}
 

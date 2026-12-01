@@ -59,7 +59,7 @@ export function DashboardPage() {
   useEffect(() => {
     void Promise.allSettled((Object.keys(sectionLabels) as Section[]).map(load));
     return () => { for (const section of Object.keys(sectionLabels) as Section[]) attempts.current[section]++; };
-  }, [load]);
+  }, [load, tenantCode]);
   const sectionState = (section: Section) => status[section] === 'loading'
     ? <p role="status" className="text-sm text-gray-500">Loading {sectionLabels[section]}…</p>
     : errors[section] ? <div role="alert" className="my-3 rounded-md bg-amber-50 px-4 py-3 text-sm text-amber-900">
@@ -118,7 +118,9 @@ export function DashboardPage() {
               <div key={i} className="rounded-xl border border-gray-200 bg-white p-5 shadow-sm">
                 <p className="text-sm font-medium text-gray-500">{card.label}</p>
                 <p className="mt-2 text-2xl font-bold text-gray-900">
-                  {card.currency || 'Currency unavailable'} {card.value.toLocaleString()}
+                  {card.value === null
+                    ? card.unavailable_reason ?? 'Unavailable'
+                    : (card.currency ?? 'Currency unavailable') + ' ' + card.value.toLocaleString()}
                 </p>
               </div>
             ))}

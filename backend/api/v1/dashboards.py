@@ -37,6 +37,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.context.tenant import TenantContext, get_tenant_context
 from api.middleware.rbac import RequirePermission
+from api.dependencies import get_tenant_db_session
+from services.finance_projection import current_finance_projection
 from core.security import TokenPayload
 from api.schemas.dashboard import (
     SemanticQueryRequest,
@@ -115,83 +117,33 @@ def _build_builder(
 # TIER 1: KPI Endpoints — Hardcoded, No Parameters
 # ============================================================================
 
-@dashboards_router.get(
-    "/kpi/summary",
-    summary="Dashboard KPI Summary",
-    description=(
-        "Returns pre-defined KPI cards for the dashboard header. "
-        "No user parameters — metrics are hardcoded by the backend. "
-        "Empty materialized views return 0 (graceful degradation)."
-    ),
-)
+@dashboards_router.get("/kpi/summary", summary="Dashboard KPI Summary")
 async def get_kpi_summary(
     request: Request,
     token: TokenPayload = Depends(RequirePermission("dashboards:read")),
+    db: AsyncSession = Depends(get_tenant_db_session),
 ) -> JSONResponse:
-    """
-    TIER 1: Hardcoded KPI summary.
-
-    Returns:
-    - Total Revenue (from mv_sales_daily — materialized, may be stale)
-    - Total Outstanding Receivables (from rpt_receivables_summary — real-time)
-    - Net Cash Position (from rpt_cash_flow_daily — real-time)
-
-    These are NOT configurable by the frontend. To add a new KPI card,
-    a backend engineer must modify this endpoint.
-
-    Tenant is extracted from request.state (set by AuthenticationMiddleware).
-    """
-    tenant_ctx: TenantContext = _extract_tenant(request)
-
-    async with ReportingSessionLocal() as session:
-        try:
-            cards: list[dict[str, Any]] = []
-
-            #[Constraint Check] Rule #1: KPI uses Builder to enforce tenant isolation consistently
-            # --- Revenue KPI (Materialized View — may be stale) ---
-            revenue_builder = _build_builder(session, tenant_ctx, ViewScope.SALES_DAILY)
-            revenue_data = await revenue_builder.fetch_kpi_summary()
-            cards.append(KpiCard(
-                label="Total Revenue",
-                value=float(revenue_data.get("revenue", 0)),
-                currency=REPORTING_CURRENCY_CODE,
-            ).model_dump())
-
-            # --- Receivables KPI (Real-time View) ---
-            ar_builder = _build_builder(session, tenant_ctx, ViewScope.RECEIVABLES_SUMMARY)
-            ar_data = await ar_builder.fetch_kpi_summary()
-            cards.append(KpiCard(
-                label="Outstanding Receivables",
-                value=float(ar_data.get("outstanding_balance", 0)),
-                currency=REPORTING_CURRENCY_CODE,
-            ).model_dump())
-
-            # --- Cash Position KPI (Real-time View) ---
-            cash_builder = _build_builder(session, tenant_ctx, ViewScope.CASH_FLOW_DAILY)
-            cash_data = await cash_builder.fetch_kpi_summary()
-            cards.append(KpiCard(
-                label="Net Cash Position",
-                value=float(cash_data.get("running_balance", 0)),
-                currency=REPORTING_CURRENCY_CODE,
-            ).model_dump())
-
-            data = KpiSummaryData(
-                tenant_id=tenant_ctx.tenant_id,
-                generated_at=datetime.now(timezone.utc).isoformat(),
-                cards=[KpiCard(**c) for c in cards],
-                currency=REPORTING_CURRENCY_CODE,
-            )
-            return JSONResponse(content=make_success(data))
-
-        except Exception as e:
-            logger.error(
-                f"KPI summary failed: {e}",
-                extra={"tenant_id": tenant_ctx.tenant_id, "error": str(e)}
-            )
-            return JSONResponse(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                content=make_error("KPI_QUERY_FAILED", str(e)),
-            )
+    """Serve current order finance metrics using the authenticated tenant session."""
+    tenant_ctx = _extract_tenant(request)
+    projection = await current_finance_projection(db, tenant_ctx.tenant_id)
+    currency = projection["currency"]
+    cards = [KpiCard(label="Total Revenue", value=None, currency=None,
+                     unavailable_reason="Revenue recognition pending")]
+    cards.extend(
+        KpiCard(label=label, value=value, currency=currency,
+                unavailable_reason=None if currency else "No single verified currency")
+        for label, value in (
+            ("Outstanding Receivables", float(projection["outstanding"]) if currency else None),
+            ("Order Payments Received", projection["cash_received_by_currency"].get(currency, 0) if currency else None),
+        )
+    )
+    data = KpiSummaryData(
+        tenant_id=tenant_ctx.tenant_id,
+        generated_at=datetime.now(timezone.utc).isoformat(),
+        cards=cards,
+        currency=currency,
+    )
+    return JSONResponse(content=make_success(data))
 
 
 # ============================================================================

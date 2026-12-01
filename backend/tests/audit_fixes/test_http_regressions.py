@@ -260,3 +260,34 @@ async def test_mixed_currency_summary_is_not_summed(world):
     data = response.json()['data']
     assert data.get('currency_status') == 'mixed' and data['outstanding_receivables'] is None, 'AUDIT-F09-NO-MIXED-SUM'
     assert data['outstanding_by_currency'] == {'KES': 100, 'UGX': 100}
+
+
+@pytest.mark.parametrize("currency", ["KES", "UGX"])
+async def test_dashboard_finance_payment_lifecycle(world, currency):
+    from sqlalchemy import text
+
+    oid, _ = await world.order(currency=currency)
+    observations = []
+    for amount, due, paid in ((None, 100, 0), ("40", 60, 40), ("60", 0, 100)):
+        if amount is not None:
+            payment = await world.client.post(
+                f"/api/v1/orders/{oid}/pay",
+                headers={"X-Idempotency-Key": str(uuid4())},
+                json={"amount": amount, "method": "cash"},
+            )
+            assert payment.status_code == 200, payment.text
+        finance = await world.client.get("/api/v1/finance/summary")
+        dashboard = await world.client.get("/api/v1/dashboards/kpi/summary")
+        assert finance.status_code == dashboard.status_code == 200, (finance.text, dashboard.text)
+        summary = finance.json()["data"]
+        assert summary["currency"] == currency and summary["outstanding_receivables"] == due
+        assert summary["total_orders"] == 1
+        assert summary["cash_received_by_currency"] == {currency: paid}
+        cards = {card["label"]: card for card in dashboard.json()["data"]["cards"]}
+        ar = cards["Outstanding Receivables"]
+        observations.append((ar["currency"], ar["value"], cards))
+    assert [(code, value) for code, value, _ in observations] == [(currency, 100), (currency, 60), (currency, 0)]
+    for (_, _, cards), paid in zip(observations, (0, 40, 100), strict=True):
+        assert cards["Order Payments Received"]["currency"] == currency
+        assert cards["Order Payments Received"]["value"] == paid
+        assert cards["Total Revenue"]["value"] is None

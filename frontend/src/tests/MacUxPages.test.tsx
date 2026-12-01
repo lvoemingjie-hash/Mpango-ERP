@@ -54,6 +54,18 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 describe('Mac dashboard partial failure', () => {
+  it('shows a verified zero separately from pending revenue recognition', async () => {
+    vi.mocked(dashboardService.getKpiSummary).mockResolvedValue(envelope({
+      currency: 'KES',
+      cards: [
+        { label: 'Outstanding Receivables', value: 0, currency: 'KES' },
+        { label: 'Total Revenue', value: null, currency: null, unavailable_reason: 'Revenue recognition pending' },
+      ],
+    }));
+    mount(<DashboardPage />);
+    expect(await screen.findByText('KES 0')).toBeInTheDocument();
+    expect(screen.getByText('Revenue recognition pending')).toBeInTheDocument();
+  });
   it('retains successful orders and trend on summary permission denial and retries only that section', async () => {
     vi.mocked(dashboardService.getKpiSummary).mockRejectedValueOnce({ response: { status: 403 } });
     mount(<DashboardPage />);

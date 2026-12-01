@@ -12,8 +12,9 @@ import { api } from '@/services/api';
 
 export interface KpiCard {
   label: string;
-  value: number;
-  currency: string;
+  value: number | null;
+  unavailable_reason?: string | null;
+  currency: string | null;
 }
 
 export interface KpiSummaryResponse {
@@ -22,7 +23,7 @@ export interface KpiSummaryResponse {
     tenant_id: string;
     generated_at: string;
     cards: KpiCard[];
-    currency: string;
+    currency: string | null;
   };
   timestamp: string;
 }

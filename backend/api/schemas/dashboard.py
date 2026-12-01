@@ -89,8 +89,9 @@ class SemanticQueryRequest(BaseModel):
 class KpiCard(BaseModel):
     """Single KPI card for dashboard header."""
     label: str = Field(..., description="Human-readable metric name")
-    value: float = Field(..., description="Metric value (0 if no data)")
-    currency: str = Field(default="USD", description="ISO 4217 currency code")
+    value: float | None = Field(..., description="Metric value when available")
+    unavailable_reason: str | None = None
+    currency: str | None = Field(..., description="ISO 4217 currency code when verified")
     trend: Optional[str] = Field(
         default=None,
         description="Trend indicator: 'up', 'down', 'flat', or null"
@@ -102,7 +103,7 @@ class KpiSummaryData(BaseModel):
     tenant_id: str
     generated_at: str = Field(..., description="ISO 8601 timestamp")
     cards: list[KpiCard]
-    currency: str = Field(default="USD")
+    currency: str | None
 
 
 class ChartDataPoint(BaseModel):

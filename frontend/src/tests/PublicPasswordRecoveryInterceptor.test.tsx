@@ -37,6 +37,8 @@ import { api } from '@/services/api';
 import { authService } from '@/services/authService';
 import { useAuthStore } from '@/stores/authStore';
 import { useToastStore } from '@/stores/toastStore';
+import { SetupCredentialPage } from '@/pages/auth/SetupCredentialPage';
+import { RetailerSetupCredentialPage } from '@/pages/retailer/RetailerSetupCredentialPage';
 import { ResetPasswordPage } from '@/pages/auth/ResetPasswordPage';
 import { RetailerResetPasswordPage } from '@/pages/retailer/RetailerResetPasswordPage';
 
@@ -391,4 +393,29 @@ describe('H2-B-R3 T6: no token/password/Authorization leakage', () => {
     expect(document.body.textContent ?? '').not.toContain(secretToken);
     expect(document.body.textContent ?? '').not.toContain(secretPassword);
   });
+});
+
+
+it.each([
+  ['/setup-credential', '/auth/onboarding/setup-credential', SetupCredentialPage],
+  ['/retailer/setup-credential', '/retailers/setup-credential', RetailerSetupCredentialPage],
+] as const)('keeps a rejected public setup link on %s without refreshing or replacing the session', async (pathname, endpoint, Page) => {
+  seedStaleSession();
+  const before = snapshotSession();
+  const { log, recorded } = installAdapter({
+    [`POST ${endpoint}`]: config => {
+      throw httpError(config, 401, { code: 'SETUP_LINK_INVALID', message: 'Neutral rejection' });
+    },
+  });
+  renderAt(pathname + '#setupToken=synthetic-used-link', <Page />);
+  const user = userEvent.setup();
+  await user.type(screen.getByLabelText(/password/i), 'NewStrongPass123!');
+  await user.click(screen.getByRole('button', { name: 'Set password' }));
+  expect(await screen.findByText('This setup link is invalid or expired. Please request a new link.')).toBeInTheDocument();
+  expect(window.location.pathname).toBe(pathname);
+  expect(window.location.hash).toBe('');
+  expect(log).toEqual([`POST ${endpoint}`]);
+  expect(recorded[0].authorization).toBe('');
+  expect(snapshotSession()).toEqual(before);
+  expect(useToastStore.getState().toasts).toHaveLength(0);
 });

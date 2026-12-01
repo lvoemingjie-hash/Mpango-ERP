@@ -55,7 +55,7 @@ describe('credential lifecycle frontend', () => {
       expect(mockPost).toHaveBeenCalledWith('/auth/onboarding/setup-credential', {
         setupToken: 'setup-token-123',
         password: 'StrongPass123', // pragma: allowlist secret
-      });
+      }, { headers: { Authorization: '' }, skipAuthInterceptors: true });
     });
     expect(mockPost.mock.calls[0][0]).not.toContain('?');
     expect(mockPost.mock.calls[0][0]).not.toContain('setupToken');

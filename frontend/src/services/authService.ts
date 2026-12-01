@@ -45,7 +45,10 @@ export const authService = {
   logout: () => api.post('/auth/logout'),
 
   setupCredential: (payload: { setupToken: string; password: string }) =>
-    api.post('/auth/onboarding/setup-credential', payload),
+    api.post('/auth/onboarding/setup-credential', payload, {
+      headers: { Authorization: '' },
+      skipAuthInterceptors: true,
+    }),
 
   // DC-12R1-MVP-L1-J1-H2-B-R3: public password-recovery calls are anonymous
   // by contract. The explicitly EMPTY Authorization header blocks stale-store
@@ -73,6 +76,9 @@ export const authService = {
     api.post('/retailers/setup-credential', {
       setup_token: payload.setupToken,
       new_password: payload.newPassword,
+    }, {
+      headers: { Authorization: '' },
+      skipAuthInterceptors: true,
     }),
 
   retailerForgotPassword: (payload: { email: string; wholesalerCode: string }) =>

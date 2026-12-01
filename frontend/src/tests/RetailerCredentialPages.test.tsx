@@ -55,7 +55,7 @@ describe('DC-12R1-S1 retailer credential pages', () => {
     expect(mockPost).toHaveBeenCalledWith('/retailers/setup-credential', {
       setup_token: 'setup-token-123',
       new_password: 'StrongPass123', // pragma: allowlist secret
-    });
+    }, { headers: { Authorization: '' }, skipAuthInterceptors: true });
     expect(mockPost.mock.calls[0][0]).not.toContain('?');
     expect(mockPost.mock.calls[0][0]).not.toContain('setupToken');
     expect(storageSetItem).not.toHaveBeenCalled();

@@ -1,5 +1,5 @@
 import { isAxiosError } from 'axios';
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { PlusIcon, ShoppingBagIcon, TrashIcon } from '@heroicons/react/24/outline';
 import { orderService } from '@/services/orderService';
@@ -41,6 +41,7 @@ export function CreateOrderPage() {
   const [priceUpdate, setPriceUpdate] = useState(0);
   const [quoteLocked, setQuoteLocked] = useState(false);
   const sessionGeneration = useAuthStore(s => s.sessionGeneration);
+  const canReadInventory = can(user, 'inventory:read');
   const canEditBasePrice = can(user, 'skus:read') && can(user, 'pricing:write');
 
 
@@ -59,6 +60,7 @@ export function CreateOrderPage() {
   const [prices, setPrices] = useState<Record<string, string>>({});
   const [stocks, setStocks] = useState<Record<string, number>>({});
   const [loadingProducts, setLoadingProducts] = useState(false);
+  const [productsFailed, setProductsFailed] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
 
   // 1. Load retailers on mount
@@ -76,46 +78,44 @@ export function CreateOrderPage() {
     loadRetailers();
   }, []);
 
-  // 2. Load product details when picker opens (dependent on selected retailer)
-  const loadProducts = useCallback(async () => {
-    if (!retailerId) return;
-
-    setLoadingProducts(true);
-    try {
-      // Parallel fetch: SKUs, Prices (for this retailer), Stocks
-      const [skusRes, pricesRes, stocksRes] = await Promise.all([
-        skuService.getAll(1, 50, searchQuery, true), // Only active SKUs
-        pricingService.getPrices(retailerId, 1, 100), // Get all prices
-        inventoryService.getStocks(1, 100) // Get all stocks
-      ]);
-
-      setSkus(skusRes.data.data.items);
-
-      const priceMap: Record<string, string> = {};
-      pricesRes.data.data.items.forEach((p: RetailerPriceView) => {
-        if (p.price) priceMap[p.sku_code] = p.price;
-      });
-      setPrices(priceMap);
-      setCurrency(pricesRes.data.data.items[0]?.currency || null);
-
-      const stockMap: Record<string, number> = {};
-      stocksRes.data.data.items.forEach((s) => {
-        stockMap[s.sku_code] = s.quantity_on_hand;
-      });
-      setStocks(stockMap);
-
-    } catch {
-      // Handle error implicitly
-    } finally {
-      setLoadingProducts(false);
-    }
-  }, [retailerId, searchQuery]);
-
   useEffect(() => {
-    if (showPicker && retailerId) {
-      loadProducts();
+    if (!showPicker || !retailerId) return;
+
+    let active = true;
+    setLoadingProducts(true);
+    setProductsFailed(false);
+    setStocks({});
+
+    async function loadProducts() {
+      try {
+        const [skusRes, pricesRes, stocksRes] = await Promise.all([
+          skuService.getAll(1, 50, searchQuery, true),
+          pricingService.getPrices(retailerId, 1, 100),
+          // Inventory visibility is optional for sales. The API still enforces it.
+          canReadInventory ? inventoryService.getStocks(1, 100).catch(() => null) : null,
+        ]);
+        if (!active) return;
+
+        setSkus(skusRes.data.data.items);
+        const priceMap: Record<string, string> = {};
+        pricesRes.data.data.items.forEach((p: RetailerPriceView) => {
+          if (p.price) priceMap[p.sku_code] = p.price;
+        });
+        setPrices(priceMap);
+        setCurrency(pricesRes.data.data.items[0]?.currency || null);
+        if (stocksRes) {
+          setStocks(Object.fromEntries(stocksRes.data.data.items.map(s => [s.sku_code, s.quantity_on_hand])));
+        }
+      } catch {
+        if (active) setProductsFailed(true);
+      } finally {
+        if (active) setLoadingProducts(false);
+      }
     }
-  }, [showPicker, loadProducts, retailerId]);
+
+    void loadProducts();
+    return () => { active = false; };
+  }, [showPicker, retailerId, searchQuery, canReadInventory, sessionGeneration]);
 
   // If retailer changes, clear items (prices might be different)
   useEffect(() => {
@@ -137,7 +137,7 @@ export function CreateOrderPage() {
         name: sku.name,
         quantity: 1,
         price: prices[sku.sku_code] || null,
-        stock: stocks[sku.sku_code] || 0
+        stock: canReadInventory ? stocks[sku.sku_code] : undefined
       }]);
     }
     setShowPicker(false);
@@ -263,9 +263,11 @@ export function CreateOrderPage() {
                             onClick={() => updateQuantity(item.sellable_unit_id, item.quantity + 1)}
                           >+</button>
                         </div>
-                        <span className={`text-xs ${item.quantity > (item.stock || 0) ? 'text-red-600 font-medium' : 'text-gray-500'}`}>
-                          {item.stock} in stock
-                        </span>
+                        {canReadInventory && item.stock !== undefined && (
+                          <span className={`text-xs ${item.quantity > item.stock ? 'text-red-600 font-medium' : 'text-gray-500'}`}>
+                            {item.stock} in stock
+                          </span>
+                        )}
                       </div>
 
                       <div className="flex">
@@ -392,13 +394,15 @@ export function CreateOrderPage() {
             <div className="flex-1 overflow-y-auto">
               {loadingProducts ? (
                 <div className="text-center py-4 text-gray-500">Loading products...</div>
+              ) : productsFailed ? (
+                <div role="alert" className="text-center py-4 text-red-700">Could not load products or prices. Close and reopen the product picker to try again.</div>
               ) : skus.length === 0 ? (
                 <div className="text-center py-4 text-gray-500">No products found.</div>
               ) : (
                 <ul className="divide-y divide-gray-200">
                   {skus.map((sku) => {
                     const price = prices[sku.sku_code];
-                    const stock = stocks[sku.sku_code] || 0;
+                    const stock = canReadInventory ? stocks[sku.sku_code] : undefined;
 
                     return (
                       <li key={sku.id} className="py-4 flex justify-between items-center hover:bg-gray-50 px-2 rounded-md">
@@ -411,10 +415,12 @@ export function CreateOrderPage() {
                             <div className="flex items-center gap-2 mt-0.5 text-xs">
                               <span className="text-gray-500 font-mono">{sku.sku_code}</span>
                               <span className="text-gray-500">{sku.package_quantity} {sku.unit}</span>
-                              <span className="text-gray-300">&bull;</span>
-                              <span className={stock > 0 ? 'text-green-600' : 'text-red-600'}>
-                                {stock} in stock
-                              </span>
+                              {stock !== undefined && (
+                                <>
+                                  <span className="text-gray-300">&bull;</span>
+                                  <span className={stock > 0 ? 'text-green-600' : 'text-red-600'}>{stock} in stock</span>
+                                </>
+                              )}
                             </div>
                           </div>
                         </div>

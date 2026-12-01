@@ -2,7 +2,6 @@ import { Link, useLocation } from 'react-router-dom';
 import {
   HomeIcon,
   BuildingOfficeIcon,
-  ArrowRightOnRectangleIcon,
   ClipboardDocumentListIcon,
   CubeIcon,
   BanknotesIcon,
@@ -59,12 +58,11 @@ export interface SidebarProps {
 }
 
 /**
- * Shared sidebar body (logo + navigation + logout), rendered both by the
+ * Shared sidebar body (logo + navigation), rendered both by the
  * desktop fixed sidebar and by the mobile off-canvas drawer.
  */
 function SidebarBody() {
   const location = useLocation();
-  const logout = useAuthStore((s) => s.logout);
   const user = useAuthStore((s) => s.user);
   const showPlatformNav = isIdentityPlatformOperator(user);
   const stockItems=user?.is_owner===true||(user?.staff_state==='active'&&user.permissions?.includes('inventory:adjustments:read'))
@@ -262,16 +260,6 @@ function SidebarBody() {
         )}
       </nav>
 
-      {/* Logout */}
-      <div className="border-t border-gray-200 p-3">
-        <button
-          onClick={logout}
-          className="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium text-gray-600 hover:bg-red-50 hover:text-red-700 transition-colors"
-        >
-          <ArrowRightOnRectangleIcon className="h-5 w-5 shrink-0" />
-          Logout
-        </button>
-      </div>
     </>
   );
 }

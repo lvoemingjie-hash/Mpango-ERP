@@ -1,16 +1,19 @@
+import { isAxiosError } from 'axios';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { inventoryService } from '@/services/inventoryService';
 import { useAuthStore } from '@/stores/authStore';
 import { can } from '@/utils/permissions';
 import { normalizeApiError } from '@/utils/errorHandling';
-import type { AdjustmentSnapshot, StockAdjustment, StockView } from '@/types/inventory';
+import type { AdjustmentPolicy, AdjustmentSnapshot, StockAdjustment, StockView } from '@/types/inventory';
 
 export function StockAdjustmentPage() {
   const user=useAuthStore(s=>s.user);
   const [stocks,setStocks]=useState<StockView[]>([]);
   const [rows,setRows]=useState<StockAdjustment[]>([]);
   const [canApprove,setCanApprove]=useState(false);
+  const [approvalPolicy,setApprovalPolicy]=useState<{ generation: number; policy: AdjustmentPolicy } | null>(null);
+  const sessionGeneration=useAuthStore(s=>s.sessionGeneration);
   const [params]=useSearchParams();
   const linkedSku=params.get('sku')||'';
   const [sku,setSku]=useState(linkedSku);
@@ -32,6 +35,15 @@ export function StockAdjustmentPage() {
     setStocks(stock.data.data.items);setRows(response.items);setCanApprove(response.can_approve);
   }
   useEffect(()=>{void load().catch(e=>setError(normalizeApiError(e)));},[]);
+  useEffect(() => {
+    if (!user?.is_owner) return;
+    let current = true;
+    void inventoryService.getAdjustmentPolicy()
+      .then(policy => { if (current) setApprovalPolicy({ generation: sessionGeneration, policy }); })
+      .catch(() => { if (current) setApprovalPolicy(null); });
+    return () => { current = false; };
+  }, [user?.id, user?.is_owner, sessionGeneration]);
+
   async function refreshSnapshot() {
     if(!sku)return;
     setBusy(true);setSnapshot(null);setError('');
@@ -57,6 +69,12 @@ export function StockAdjustmentPage() {
       setMessage('Request '+result.status.replace(/_/g,' ')+'.');await load();}
     catch(e){setError(normalizeApiError(e));}finally{setBusy(false);}
   }
+  const requesterPolicy = user?.is_owner && approvalPolicy?.generation === sessionGeneration
+    ? approvalPolicy.policy : null;
+  const otherApproverCount = requesterPolicy?.approver_ids.filter(id => id !== user?.id).length;
+  const configuredGuidance = otherApproverCount === 0 ? 'No other approver is configured. Review Stock approval settings.'
+    : otherApproverCount === 1 ? 'One other approver is configured. Check Stock approval settings for the name.'
+    : 'Multiple other approvers are configured. Check Stock approval settings for the names.';
   return <main className="mx-auto max-w-3xl space-y-5 p-4 sm:p-6">
     <header className="space-y-3"><Link className="text-primary-700 underline" to="/inventory">Back to stock</Link>
       <h1 className="text-2xl font-semibold">Stock adjustment requests</h1>
@@ -71,7 +89,13 @@ export function StockAdjustmentPage() {
         expected_policy_version:snapshot.policy_version},key.current,direct);
         setMessage(result.status==='applied_direct'?'Owner direct adjustment applied.':'Request submitted. Stock is unchanged until approval.');
         setSnapshot(null);setDelta('');setReason('');key.current=crypto.randomUUID();await load();
-      }catch(err){setError(normalizeApiError(err));}finally{setBusy(false);}}}>
+      } catch (err) {
+        if (isAxiosError(err) && err.response?.status === 409 && err.response.data?.code === 'NO_ELIGIBLE_APPROVER') {
+          setError('No eligible approver is available. Stock was not changed. Contact the Owner to confirm the approval setup.');
+        } else {
+          setError(normalizeApiError(err));
+        }
+      } finally {setBusy(false);}}}>
       <h2 className="text-lg font-semibold">New adjustment</h2>
       <label className="block">Product<select aria-label="Product" className="mt-1 min-h-12 w-full rounded border p-2" value={sku} disabled={busy}
         onChange={e=>{setSku(e.target.value);setSnapshot(null);}}><option value="">Select a product</option>
@@ -99,7 +123,11 @@ export function StockAdjustmentPage() {
       <p>{row.delta} {row.payload.unit} · pack {row.payload.package_quantity}</p><p className="break-words">{row.payload.reason}</p>
       {row.result?.quantity_after&&<p>Stock: {row.result.quantity_before} → {row.result.quantity_after}</p>}
       {row.status==='pending'&&<div className="flex flex-wrap gap-3">
-        {row.requester_id===user?.id?<><p className="w-full text-sm text-gray-600">You cannot approve your own request.</p><button className="btn-secondary" disabled={busy} onClick={()=>void decide(row,'withdraw')}>Withdraw</button></>:
+        {row.requester_id===user?.id?<><p className="w-full text-sm text-gray-600">You cannot approve your own request.
+          Stock stays unchanged until another eligible person approves.
+          {' '}{requesterPolicy?.policy_version === row.policy_version && requesterPolicy
+            ? configuredGuidance : 'Contact the Owner to confirm who can approve.'}
+        </p><button className="btn-secondary" disabled={busy} onClick={()=>void decide(row,'withdraw')}>Withdraw</button></>:
           canApprove&&<><button className="btn-primary" disabled={busy} onClick={()=>void decide(row,'approve')}>Approve</button><label className="w-full text-sm">Rejection reason<input aria-label={`Rejection reason for ${row.payload.sku_code}`} className="mt-1 min-h-12 w-full rounded border p-2" maxLength={1000}
             value={rejectReasons[row.id]||''} disabled={busy||Boolean(retainedReasons.current[row.id])} onChange={e=>setRejectReasons(current=>({...current,[row.id]:e.target.value}))}/></label>
             <button className="btn-secondary" disabled={busy||!(rejectReasons[row.id]||'').trim()} onClick={()=>void decide(row,'reject')}>Reject</button></>}

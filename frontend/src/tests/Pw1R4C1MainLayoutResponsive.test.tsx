@@ -259,14 +259,13 @@ describe('PW1-R4-C1 MainLayout responsive + mobile navigation (T1–T11)', () =>
     // A logout control exists that the frozen locator can discover
     // (button text and/or aria-label "Logout") in the always-visible header.
     const logoutButtons = screen.getAllByRole('button', { name: 'Logout' });
-    expect(logoutButtons.length).toBeGreaterThanOrEqual(1);
+    expect(logoutButtons).toHaveLength(1);
     const headerLogout = logoutButtons[0];
 
     // F2 contract: the FIRST Logout control in document order is anchored in
     // the always-visible header — the sidebar's logout (hidden at mobile
     // inside the desktop aside) must never be the first match.
     expect(headerLogout.closest('header')).not.toBeNull();
-    expect(logoutButtons.length).toBe(2); // header (first) + shared SidebarBody (desktop aside)
 
     // Native button: keyboard reachable (no tabindex=-1, not disabled).
     expect(headerLogout).not.toHaveAttribute('tabindex', '-1');

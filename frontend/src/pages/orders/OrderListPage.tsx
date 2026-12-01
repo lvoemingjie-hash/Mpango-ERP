@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
+import { isAxiosError } from 'axios';
 import { useNavigate, useSearchParams, Link } from 'react-router-dom';
 import { formatMoney } from '@/utils/printFormat';
 import { orderService } from '@/services/orderService';
@@ -91,6 +92,8 @@ export function OrderListPage() {
 
   // Phase 5: payment modal state
   const [payModalOrder, setPayModalOrder] = useState<Order | null>(null);
+  const [fulfillment, setFulfillment] = useState<{ id: string; generation: number } | null>(null);
+  const fulfillmentInFlight = useRef(false);
   const [negotiating, setNegotiating] = useState<Order | null>(null);
 
   // H3: Payment actions require payments:create (matching backend POST /orders/{id}/pay).
@@ -112,8 +115,14 @@ export function OrderListPage() {
     try {
       const res = await orderService.getAll(1, 50);
       setOrders(res.data.data.items);
-    } catch {
-      setError('Could not load orders. Check your connection and try refreshing. If the problem persists, contact support.');
+    } catch (error) {
+      if (isAxiosError(error) && error.response?.status === 403) {
+        setError('Your role cannot view sales. Ask the Owner if you need access.');
+      } else if (isAxiosError(error) && !error.response && error.code === 'ERR_NETWORK') {
+        setError('Could not reach the server. Check your connection and retry.');
+      } else {
+        setError('Could not load orders. Retry, or contact support if the problem persists.');
+      }
     } finally {
       setLoading(false);
     }
@@ -185,8 +194,14 @@ export function OrderListPage() {
     }
   };
 
-  const handleFulfill = async (id: string) => {
-    if (!window.confirm(`Fulfill Order #${id.slice(0, 8)}? This will deduct inventory.`)) return;
+  const handleFulfill = async () => {
+    const session = useAuthStore.getState();
+    if (!fulfillment || fulfillmentInFlight.current || actionLoading ||
+        fulfillment.generation !== session.sessionGeneration ||
+        !session.user?.permissions.includes('orders:ship')) return;
+    const { id } = fulfillment;
+    fulfillmentInFlight.current = true;
+    setFulfillment(null);
     setActionLoading(id);
     try {
       await orderService.fulfill(id);
@@ -199,6 +214,7 @@ export function OrderListPage() {
     } catch {
       // Error toast handled by global interceptor
     } finally {
+      fulfillmentInFlight.current = false;
       setActionLoading(null);
     }
   };
@@ -409,16 +425,7 @@ export function OrderListPage() {
           icon={ClipboardDocumentListIcon}
           title="Ready to make your first sale?"
           description="Create an order to get started. Add products and customers first, then come back here to record sales."
-          action={
-            <button
-              onClick={() => navigate('/orders/new')}
-              className="btn-primary text-sm"
-              disabled={!hasCreatePermission}
-              title={!hasCreatePermission ? "Permission Denied" : undefined}
-            >
-              Create Order
-            </button>
-          }
+
         />
       )}
 
@@ -464,6 +471,11 @@ export function OrderListPage() {
                   </td>
                   <td className="whitespace-nowrap px-6 py-4 text-sm text-gray-500">
                     {formatMoney(o.total_amount, o.currency)}
+                    {user?.permissions.includes('finance:read') && ['confirmed', 'partially_paid'].includes(o.status) && (
+                      <Link className="block text-primary-700 underline" to="/finance">
+                        Find #{o.id.slice(0, 8)} in Finance receivables
+                      </Link>
+                    )}
                   </td>
                   <td className="whitespace-nowrap px-6 py-4 text-right text-sm font-medium">
                     <div className="flex justify-end gap-2">
@@ -495,11 +507,15 @@ export function OrderListPage() {
                           Record Payment
                         </button>
                       )}
+                      {hasShipPermission && ['draft', 'confirmed', 'partially_paid'].includes(o.status) &&
+                        <span className="text-sm text-gray-500">Fulfillment is available once the order is marked Paid.</span>}
+                      {canFulfill(o.status) && !hasShipPermission &&
+                        <span className="text-sm text-gray-500">Ask someone with fulfillment access to ship this order.</span>}
                       {canFulfill(o.status) && (
                         <button
-                          onClick={() => handleFulfill(o.id)}
+                          onClick={() => setFulfillment({ id: o.id, generation: useAuthStore.getState().sessionGeneration })}
                           disabled={!!actionLoading || !hasShipPermission}
-                          title={!hasShipPermission ? "Permission Denied" : undefined}
+                          title={!hasShipPermission ? 'Your role cannot fulfill orders' : undefined}
                           className="text-emerald-600 hover:text-emerald-900 disabled:opacity-50 disabled:cursor-not-allowed"
                         >
                           Fulfill
@@ -552,6 +568,14 @@ export function OrderListPage() {
         </div>
       )}
 
+      {fulfillment && <Modal open onClose={() => setFulfillment(null)} title="Fulfill order">
+        <p>Fulfilling order #{fulfillment.id.slice(0, 8)} deducts its items from inventory.</p>
+        <div className="mt-4 flex justify-end gap-2">
+          <button type="button" className="btn-secondary" onClick={() => setFulfillment(null)}>Keep order unchanged</button>
+          <button type="button" className="btn-primary" disabled={!hasShipPermission || Boolean(actionLoading)}
+            onClick={() => void handleFulfill()}>Confirm fulfillment</button>
+        </div>
+      </Modal>}
       {/* Phase 5: Payment recording modal */}
       {negotiating && <Modal open onClose={() => setNegotiating(null)} title={`Negotiated prices - ${negotiating.id.slice(0, 8)}`}>
         <OrderNegotiationPanel key={negotiating.id} orderId={negotiating.id} items={negotiating.items} currency={negotiating.currency} draft={negotiating.status === 'draft'} />

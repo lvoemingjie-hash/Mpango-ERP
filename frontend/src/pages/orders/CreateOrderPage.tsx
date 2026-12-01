@@ -318,7 +318,7 @@ export function CreateOrderPage() {
                     const { status, data } = error.response ?? {};
                     if (status === 409 && data?.code === 'BASE_PRICE_REQUIRED') {
                       const selection = items.length === 1 ? `SKU ${items[0].sku_code}` : 'One of the selected SKUs';
-                      throw new Error(`${selection} is missing a base price. Open Pricing and set the base price for that SKU, or ask someone with pricing access. Then review the server quote again.`);
+                      throw new Error(`${selection} is missing a base price. Open Pricing, select the customer to show the price table, and set the base price for that SKU. If you cannot edit prices, ask someone with pricing access. Return to this order and review the server quote again.`);
                     }
                     if (status === 422 && data?.code === 'QUOTE_DUPLICATE_LINE') {
                       throw new Error('The same SKU occurs more than once. Combine its quantities on one line, then review the quote again.');

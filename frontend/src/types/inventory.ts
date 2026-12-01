@@ -18,7 +18,7 @@ export interface AdjustmentSnapshot {
 export interface StockAdjustment {
   id: string; requester_id: string; sellable_unit_id: string; delta: string;
   payload: AdjustmentSnapshot & {reason: string; reason_kind: string};
-  version: number; status: 'pending'|'approved_applied'|'rejected'|'withdrawn'|'applied_direct';
+  policy_version: number; version: number; status: 'pending'|'approved_applied'|'rejected'|'withdrawn'|'applied_direct';
   result: null|{movement_id?:string; quantity_before?:string; quantity_after?:string; reason?:string};
   replayed: boolean;
 }

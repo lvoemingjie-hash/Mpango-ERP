@@ -5,13 +5,14 @@ import {MemoryRouter} from 'react-router-dom';
 import {StockAdjustmentPage} from '@/pages/inventory/StockAdjustmentPage';
 import {useAuthStore} from '@/stores/authStore';
 
-const mocks=vi.hoisted(()=>({getStocks:vi.fn(),getAdjustmentRequests:vi.fn(),getAdjustmentSnapshot:vi.fn(),submitAdjustment:vi.fn(),decideAdjustment:vi.fn()}));
+const mocks=vi.hoisted(()=>({getStocks:vi.fn(),getAdjustmentRequests:vi.fn(),getAdjustmentPolicy:vi.fn(),getAdjustmentSnapshot:vi.fn(),submitAdjustment:vi.fn(),decideAdjustment:vi.fn()}));
 vi.mock('@/services/inventoryService',()=>({inventoryService:mocks}));
-const row={id:'r1',requester_id:'employee',sellable_unit_id:'s1',delta:'-5.00',version:1,status:'pending',result:null,
+const row={id:'r1',requester_id:'employee',sellable_unit_id:'s1',delta:'-5.00',version:1,policy_version:1,status:'pending',result:null,
   payload:{sku_id:'s1',sku_code:'BOX',unit:'box',package_quantity:'12.000',reason:'Damaged stock',reason_kind:'loss'}};
 beforeEach(()=>{vi.clearAllMocks();window.history.replaceState({},'','/');
   useAuthStore.setState({user:{id:'owner',email:'owner@example.com',full_name:'Owner',tenant_id:'tenant',tenant_schema:'t_tenant',roles:['admin'],permissions:[],is_owner:true}});
   mocks.getStocks.mockResolvedValue({data:{data:{items:[{sku_id:'s1',sku_code:'BOX',sku_name:'Box product'}]}}});
+  mocks.getAdjustmentPolicy.mockResolvedValue({policy_version: 1, approver_ids: []});
   mocks.getAdjustmentRequests.mockResolvedValue({items:[row],can_approve:true});
   mocks.getAdjustmentSnapshot.mockResolvedValue({sku_id:'s1',sku_code:'BOX',unit:'box',package_quantity:'12.000',
     quantity_on_hand:'100.00',quantity_reserved:'80.00',stock_revision:8,policy_version:3});
@@ -36,7 +37,7 @@ it('submits an unchanged decimal string and explicit snapshots, never the old en
 it('never offers self approval, including to Owner',async()=>{
   mocks.getAdjustmentRequests.mockResolvedValue({items:[{...row,requester_id:'owner'}],can_approve:true});
   render(<MemoryRouter><StockAdjustmentPage/></MemoryRouter>);
-  await screen.findByText('You cannot approve your own request.');
+  await screen.findByText(/You cannot approve your own request[.]/);
   expect(screen.queryByRole('button',{name:'Approve'})).not.toBeInTheDocument();
   await userEvent.click(screen.getByRole('button',{name:'Withdraw'}));
   await waitFor(()=>expect(mocks.decideAdjustment).toHaveBeenCalledWith(expect.objectContaining({id:'r1'}),'withdraw',expect.any(String),''));
@@ -80,4 +81,41 @@ it('requires a genuine rejection reason and retains it with the same decision ke
   await userEvent.click(screen.getByRole('button',{name:'Reject'}));
   await waitFor(()=>expect(mocks.decideAdjustment).toHaveBeenCalledTimes(2));
   expect(mocks.decideAdjustment.mock.calls[1]).toEqual(first);
+});
+
+
+it.each([
+  [[], 'No other approver is configured'],
+  [['a'], 'One other approver is configured'],
+  [['a', 'b'], 'Multiple other approvers are configured'],
+])('shows Owner the configured approver count without changing eligibility (%j)', async (ids, message) => {
+  mocks.getAdjustmentPolicy.mockResolvedValue({ policy_version: 1, approver_ids: ids });
+  mocks.getAdjustmentRequests.mockResolvedValue({ items: [{ ...row, requester_id: 'owner' }], can_approve: true });
+  render(<MemoryRouter><StockAdjustmentPage /></MemoryRouter>);
+  expect(await screen.findByText(new RegExp(message))).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument();
+});
+
+it('does not ask for an approver directory on behalf of a non-Owner requester', async () => {
+  useAuthStore.setState({ user: { ...useAuthStore.getState().user!, id: 'employee', is_owner: false,
+    staff_state: 'active', permissions: ['inventory:adjustments:request'] } });
+  render(<MemoryRouter><StockAdjustmentPage /></MemoryRouter>);
+  expect(await screen.findByText(/Contact the Owner to confirm who can approve/)).toBeInTheDocument();
+  expect(mocks.getAdjustmentPolicy).not.toHaveBeenCalled();
+});
+
+
+it('shows the backend no-eligible-approver refusal without claiming an adjustment was made', async () => {
+  mocks.submitAdjustment.mockRejectedValueOnce({ isAxiosError: true, response: {
+    status: 409, data: { code: 'NO_ELIGIBLE_APPROVER' },
+  } });
+  render(<MemoryRouter><StockAdjustmentPage /></MemoryRouter>);
+  await userEvent.selectOptions(await screen.findByLabelText('Product'), 's1');
+  await userEvent.click(screen.getByRole('button', { name: 'Load current stock snapshot' }));
+  await screen.findByText(/Unit: box/);
+  await userEvent.type(screen.getByLabelText('Signed quantity'), '5');
+  await userEvent.type(screen.getByLabelText('Reason'), 'Opening stock');
+  await userEvent.click(screen.getByRole('button', { name: 'Submit for approval' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('No eligible approver is available. Stock was not changed.');
+  expect(screen.queryByText(/Request submitted/)).not.toBeInTheDocument();
 });

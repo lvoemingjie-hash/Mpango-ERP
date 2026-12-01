@@ -307,3 +307,52 @@ describe('DC-12R1-H3: Payment permission contract', () => {
     expect(payCalled).toBe(false);
   });
 });
+
+
+it('cancels fulfillment without a write and sends one POST on confirmation', async () => {
+  setUser(['orders:read', 'orders:ship'], []);
+  const writes: string[] = [];
+  api.defaults.adapter = async config => {
+    if (config.method === 'post') writes.push(config.url ?? '');
+    return { status: 200, statusText: 'OK', headers: {}, config,
+      data: mockPaginatedOrders([{ ...CONFIRMED_ORDER, status: 'paid' }]) };
+  };
+  const user = userEvent.setup();
+  renderOrderListPage();
+  await user.click(await screen.findByRole('button', { name: /^Fulfill$/ }));
+  expect(await screen.findByText(/deducts its items from inventory/)).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: 'Keep order unchanged' }));
+  expect(writes).toEqual([]);
+  await user.click(screen.getByRole('button', { name: /^Fulfill$/ }));
+  await user.click(await screen.findByRole('button', { name: 'Confirm fulfillment' }));
+  await waitFor(() => expect(writes).toEqual(['/orders/order-aaaa-0001/fulfill']));
+});
+
+it('leaves one Create Order action on the empty Sales page', async () => {
+  setUser(['orders:read', 'orders:create'], []);
+  api.defaults.adapter = async config => ({
+    status: 200, statusText: 'OK', headers: {}, config, data: mockPaginatedOrders([]),
+  });
+  renderOrderListPage();
+  await screen.findByRole('heading', { name: 'Ready to make your first sale?' });
+  expect(screen.getAllByRole('button', { name: 'Create Order' })).toHaveLength(1);
+});
+
+it('suppresses only the known missing-base quote toast while preserving the HTTP rejection', async () => {
+  setUser(['orders:read', 'orders:create'], []);
+  let code = 'BASE_PRICE_REQUIRED';
+  api.defaults.adapter = async config => {
+    throw Object.assign(new Error('Request failed with status code 409'), {
+      config, response: { status: 409, data: { code } },
+    });
+  };
+  await expect(api.post('/orders/quote', {})).rejects.toMatchObject({ response: { status: 409, data: { code } } });
+  expect(useToastStore.getState().toasts).toHaveLength(0);
+  code = 'NO_ELIGIBLE_APPROVER';
+  await expect(api.post('/inventory/adjustment-requests', {})).rejects.toMatchObject({ response: { status: 409, data: { code } } });
+  expect(useToastStore.getState().toasts).toHaveLength(0);
+
+  code = 'ORDER_CREATE_IDEMPOTENCY_CONFLICT';
+  await expect(api.post('/orders/quote', {})).rejects.toMatchObject({ response: { status: 409, data: { code } } });
+  expect(useToastStore.getState().toasts).toHaveLength(1);
+});

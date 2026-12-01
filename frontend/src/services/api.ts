@@ -178,7 +178,11 @@ api.interceptors.response.use(
         title: 'Access Denied',
         message: errorMsg || 'You do not have permission to perform this action.',
       });
-    } else if (status === 409) {
+    } else if (status === 409 && !(originalRequest.method === 'post' &&
+      detail && 'code' in detail && (
+        (originalRequest.url === '/orders/quote' && detail.code === 'BASE_PRICE_REQUIRED') ||
+        (originalRequest.url === '/inventory/adjustment-requests' && detail.code === 'NO_ELIGIBLE_APPROVER')
+      ))) {
       useToastStore.getState().addToast({
         type: 'warning',
         title: 'Action Not Allowed',

@@ -109,15 +109,8 @@ export function Header({ drawerOpen = false, hamburgerRef, onToggleDrawer }: Hea
           </div>
         )}
 
-        {/* R4-C1-R1 (F2): a header-anchored logout action that is visible and
-            keyboard-accessible at EVERY viewport, including mobile while the
-            drawer is closed. The frozen browser harness clicks the FIRST
-            'Logout' match in DOM order — with the content column rendered
-            before the fixed Sidebar (F1), this button is that first match and
-            must remain visible at all widths (no responsive hiding of the
-            button itself; only its text label collapses below sm to keep the
-            390px no-overflow contract). It reuses the exact auth-store logout
-            action the sidebar uses — no duplicated auth path. */}
+        {/* Keep the single logout control visible and keyboard-accessible
+            on mobile even when the navigation drawer is closed. */}
         <button
           type="button"
           onClick={logout}

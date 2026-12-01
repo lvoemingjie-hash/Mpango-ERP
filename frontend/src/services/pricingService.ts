@@ -11,6 +11,6 @@ export const pricingService = {
   setPrice: (data: SetPriceRequest) =>
     api.put<ApiResponse<SetPriceResponse>>('/pricing/prices', data),
 
-  setBasePrice: (skuId: string, price: string, expected_revision: number) =>
-    api.put(`/pricing/base-prices/${skuId}`, { price, expected_revision }),
+  setBasePrice: (skuId: string, price: string, expected_revision: number, config?: { localPricingFeedback: true }) =>
+    api.put(`/pricing/base-prices/${skuId}`, { price, expected_revision }, config),
 };

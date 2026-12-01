@@ -50,8 +50,8 @@ export const skuService = {
       },
     }),
 
-  getByCode: (skuCode: string) =>
-    api.get<ApiResponse<SKU>>(`/skus/${skuCode}`),
+  getByCode: (skuCode: string, config?: { localPricingFeedback: true }) =>
+    api.get<ApiResponse<SKU>>(`/skus/${encodeURIComponent(skuCode)}`, config),
 
   create: (data: SKUCreateRequest) =>
     api.post<ApiResponse<SKU>>('/skus', data),

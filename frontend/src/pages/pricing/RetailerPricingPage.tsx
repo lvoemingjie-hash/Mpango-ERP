@@ -5,6 +5,7 @@ import { useAuthStore } from '@/stores/authStore';
 import { normalizeApiError } from '@/utils/errorHandling';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { formatMoney } from '@/utils/printFormat';
+import { basePriceErrorMessage } from '@/components/pricing/BasePriceDialog';
 import type { RetailerPriceView } from '@/types/pricing';
 
 function PriceEditor({ initial, disabled, save, saveLabel, valueLabel }: {
@@ -99,7 +100,7 @@ function CustomerPrices({ retailerId, page, changePage }: {
     void reload();
     return () => { alive.current = false; request.current += 1; };
   }, [retailerId, page]);
-  const write = async (operation: () => Promise<unknown>) => {
+  const write = async (operation: () => Promise<unknown>, basePrice = false) => {
     if (!alive.current || !loaded || !writable || writing.current) return;
     const sequence = request.current;
     writing.current = true;
@@ -108,14 +109,25 @@ function CustomerPrices({ retailerId, page, changePage }: {
       await operation();
       if (ownsRequest(sequence)) await reload();
     } catch (e) {
-      if (ownsRequest(sequence)) setError(normalizeApiError(e));
+      if (ownsRequest(sequence)) {
+        if (basePrice) {
+          setLoaded(false);
+          setError(basePriceErrorMessage(e, true));
+        } else {
+          setError(normalizeApiError(e));
+        }
+      }
     } finally {
       writing.current = false;
       if (alive.current) setBusy(false);
     }
   };
   return <div className="space-y-6">
-    {error && <p role="alert" className="text-red-700">{error}</p>}
+    {error && <div>
+      <p role="alert" className="text-red-700">{error}</p>
+      {!loaded && <button type="button" className="btn-secondary mt-2" disabled={busy}
+        onClick={() => void reload()}>Reload prices</button>}
+    </div>}
     {!loaded && !error && <p aria-live="polite">Loading prices...</p>}
     {loaded && !error && rows.length === 0 && <p role="status">No sellable units found for the selected customer.</p>}
     {(rows.length > 0 || error) && <div className="overflow-x-auto rounded-xl border bg-white">
@@ -125,7 +137,7 @@ function CustomerPrices({ retailerId, page, changePage }: {
           <td className="p-4">{row.sku_name}<br />{row.sku_code}</td>
           <td className="p-4"><p>{formatMoney(row.base_price, row.currency)}</p>
             <PriceEditor initial={row.base_price || ''} disabled={busy || !loaded || !writable} saveLabel="Save base price" valueLabel="Base price value"
-              save={value => write(() => pricingService.setBasePrice(row.sku_id, value, row.pricing_revision))} /></td>
+              save={value => write(() => pricingService.setBasePrice(row.sku_id, value, row.pricing_revision, { localPricingFeedback: true }), true)} /></td>
           <td className="p-4"><p>{row.override_retired ? 'Retired: ' : ''}{formatMoney(row.override_price, row.currency)}</p>
             <PriceEditor initial={row.override_price || ''} disabled={busy || !loaded || !writable} saveLabel="Save customer price" valueLabel="Customer price value"
               save={value => write(() => pricingService.setPrice({ sku_id: row.sku_id, retailer_id: retailerId, price: value, expected_revision: row.pricing_revision }))} />

@@ -10,6 +10,8 @@ import { inventoryService } from '@/services/inventoryService';
 import { useAuthStore } from '@/stores/authStore';
 import { PageHeader } from '@/components/layout/PageHeader';
 import type { WholesalerOrderItemCreate } from '@/types/order';
+import { BasePriceDialog } from '@/components/pricing/BasePriceDialog';
+import { can } from '@/utils/permissions';
 import { QuoteConsent } from '@/components/pricing/QuoteConsent';
 import { formatMoney } from '@/utils/printFormat';
 import type { RetailerPriceView } from '@/types/pricing';
@@ -21,6 +23,7 @@ interface OrderLineItem {
   quantity: number;
   price?: string | null;
   stock?: number;
+  priceUpdated?: boolean;
 }
 
 export function CreateOrderPage() {
@@ -34,6 +37,12 @@ export function CreateOrderPage() {
   const [retailerId, setRetailerId] = useState<string>(params.get('retailer') || '');
   const [items, setItems] = useState<OrderLineItem[]>([]);
   const [notes, setNotes] = useState('');
+  const [priceItem, setPriceItem] = useState<{ item: OrderLineItem; retailerId: string; generation: number } | null>(null);
+  const [priceUpdate, setPriceUpdate] = useState(0);
+  const [quoteLocked, setQuoteLocked] = useState(false);
+  const sessionGeneration = useAuthStore(s => s.sessionGeneration);
+  const canEditBasePrice = can(user, 'skus:read') && can(user, 'pricing:write');
+
 
   // UI State
   const [currency, setCurrency] = useState<string | null>(null);
@@ -42,6 +51,7 @@ export function CreateOrderPage() {
   // Data State
   const [retailers, setRetailers] = useState<RetailerWithBinding[]>([]);
   const [loadingRetailers, setLoadingRetailers] = useState(true);
+  const customer = retailers.find(row => row.retailer.id === retailerId)?.retailer;
 
   // Picker State
   const [showPicker, setShowPicker] = useState(false);
@@ -225,10 +235,16 @@ export function CreateOrderPage() {
                       <div className="flex justify-between text-base font-medium text-gray-900">
                         <h3>{item.name}</h3>
                         <p className="ml-4">
-                          {item.price ? formatCurrency(item.price) : <span className="text-red-500 text-sm">No Price</span>}
+                          {item.price ? formatCurrency(item.price) : <span className="text-sm text-gray-600">
+                            {item.priceUpdated ? 'Review the server quote for the updated price' : 'No Price'}
+                          </span>}
                         </p>
                       </div>
                       <p className="mt-1 text-sm text-gray-500 font-mono">{item.sku_code}</p>
+                      {canEditBasePrice && customer && (
+                        <button type="button" className="mt-2 text-sm text-primary-700 underline" disabled={quoteLocked}
+                          onClick={() => setPriceItem({ item, retailerId, generation: sessionGeneration })}>Open Pricing for {item.sku_code}</button>
+                      )}
                     </div>
                     <div className="flex flex-1 items-end justify-between text-sm">
                       <div className="flex items-center gap-3">
@@ -307,7 +323,9 @@ export function CreateOrderPage() {
               Cancel
             </button>
             <QuoteConsent
+              key={priceUpdate}
               intent={JSON.stringify({ retailerId, orderItems, notes })}
+              onLockChange={setQuoteLocked}
               disabled={!items.length || !retailerId || !hasCreatePermission}
               replacing={Boolean(replacing)}
               preview={async () => {
@@ -318,7 +336,7 @@ export function CreateOrderPage() {
                     const { status, data } = error.response ?? {};
                     if (status === 409 && data?.code === 'BASE_PRICE_REQUIRED') {
                       const selection = items.length === 1 ? `SKU ${items[0].sku_code}` : 'One of the selected SKUs';
-                      throw new Error(`${selection} is missing a base price. Open Pricing, select the customer to show the price table, and set the base price for that SKU. If you cannot edit prices, ask someone with pricing access. Return to this order and review the server quote again.`);
+                      throw new Error(`${selection} is missing a base price. Open Pricing on the affected SKU, or ask someone with pricing access. Then review the server quote again.`);
                     }
                     if (status === 422 && data?.code === 'QUOTE_DUPLICATE_LINE') {
                       throw new Error('The same SKU occurs more than once. Combine its quantities on one line, then review the quote again.');
@@ -338,6 +356,17 @@ export function CreateOrderPage() {
         </div>
       </div>
 
+      {priceItem && customer && canEditBasePrice && priceItem.retailerId === retailerId &&
+        priceItem.generation === sessionGeneration && (
+        <BasePriceDialog key={sessionGeneration + ':' + priceItem.item.sellable_unit_id}
+          skuId={priceItem.item.sellable_unit_id} skuCode={priceItem.item.sku_code} customerName={customer.name}
+          generation={priceItem.generation} onClose={() => setPriceItem(null)} onSaved={() => {
+            setItems(current => current.map(item => item.sellable_unit_id === priceItem.item.sellable_unit_id
+              ? { ...item, price: null, priceUpdated: true } : item));
+            setPriceUpdate(current => current + 1);
+            setPriceItem(null);
+          }} />
+      )}
       {/* Product Picker Modal */}
       {showPicker && (
         <div className="fixed inset-0 z-10 flex items-center justify-center bg-black/40">

@@ -188,7 +188,7 @@ describe('Pricing customer context and pagination', () => {
     await settle(save, {}); await settle(read, prices('B', '220'));
     expect(pricingService.getPrices).toHaveBeenCalledTimes(2);
     expect(pricingService.setBasePrice).toHaveBeenCalledTimes(1);
-    expect(pricingService.setBasePrice).toHaveBeenCalledWith('shared-sku', '100', 7);
+    expect(pricingService.setBasePrice).toHaveBeenCalledWith('shared-sku', '100', 7, { localPricingFeedback: true });
   });
 
   it('UI02_CUSTOMER_101 reaches the second customer page and preserves customer 100 until explicit selection', async () => {

@@ -24,6 +24,7 @@ import type { AuthAttempt } from '@/stores/authStore';
 declare module 'axios' {
   export interface AxiosRequestConfig {
     skipAuthInterceptors?: boolean;
+    localPricingFeedback?: boolean;
     /** Local caller ownership only; never serialized into the HTTP payload. */
     authAttempt?: AuthAttempt;
     requiresAuthAttempt?: boolean;
@@ -165,7 +166,11 @@ api.interceptors.response.use(
     // -----------------------------------------------------------------------
     // Guardrail-aware error toasts (Track E3)
     // -----------------------------------------------------------------------
-    if (status === 500 && (errorCode === 'TENANT_CONTEXT_MISSING' || errorMsg?.includes('tenant'))) {
+    const localPricingFeedback = originalRequest.localPricingFeedback && (
+      (originalRequest.method === 'get' && originalRequest.url?.startsWith('/skus/')) ||
+      (originalRequest.method === 'put' && originalRequest.url?.startsWith('/pricing/base-prices/'))
+    );
+    if (!localPricingFeedback && status === 500 && (errorCode === 'TENANT_CONTEXT_MISSING' || errorMsg?.includes('tenant'))) {
       useToastStore.getState().addToast({
         type: 'error',
         title: 'Security Alert: Tenant Context Lost',
@@ -173,12 +178,12 @@ api.interceptors.response.use(
       });
     } else if (status === 403) {
       void refreshCurrentAuthority();
-      useToastStore.getState().addToast({
+      if (!localPricingFeedback) useToastStore.getState().addToast({
         type: 'warning',
         title: 'Access Denied',
         message: errorMsg || 'You do not have permission to perform this action.',
       });
-    } else if (status === 409 && !(originalRequest.method === 'post' &&
+    } else if (!localPricingFeedback && status === 409 && !(originalRequest.method === 'post' &&
       detail && 'code' in detail && (
         (originalRequest.url === '/orders/quote' && detail.code === 'BASE_PRICE_REQUIRED') ||
         (originalRequest.url === '/inventory/adjustment-requests' && detail.code === 'NO_ELIGIBLE_APPROVER')
@@ -188,7 +193,7 @@ api.interceptors.response.use(
         title: 'Action Not Allowed',
         message: errorMsg || 'This action conflicts with the current state.',
       });
-    } else if (status && status >= 500) {
+    } else if (!localPricingFeedback && status && status >= 500) {
       useToastStore.getState().addToast({
         type: 'error',
         title: 'Server Error',

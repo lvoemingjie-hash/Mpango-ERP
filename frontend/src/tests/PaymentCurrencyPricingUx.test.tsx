@@ -260,7 +260,7 @@ describe('RetailerPricingPage discoverability (P2)', () => {
     await userEvent.clear(baseInput);
     await userEvent.type(baseInput, '1200');
     await userEvent.click(baseSave);
-    await waitFor(() => expect(pricingService.setBasePrice).toHaveBeenCalledWith('sku-1', '1200', 1), { timeout: 4000 });
+    await waitFor(() => expect(pricingService.setBasePrice).toHaveBeenCalledWith('sku-1', '1200', 1, { localPricingFeedback: true }), { timeout: 4000 });
     expect(pricingService.setPrice).not.toHaveBeenCalled();
   });
 });

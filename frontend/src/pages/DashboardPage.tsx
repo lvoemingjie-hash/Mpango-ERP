@@ -5,6 +5,7 @@ import { orderService } from '@/services/orderService';
 import { inventoryService } from '@/services/inventoryService';
 import { ORDER_STATUS_LABELS, ORDER_STATUS_COLORS } from '@/types/order';
 import type { Order } from '@/types/order';
+import type { StockView } from '@/types/inventory';
 import { Link } from 'react-router-dom';
 import { can } from '@/utils/permissions';
 import type { KpiCard as KpiCardType, ChartDataPoint } from '@/services/dashboardService';
@@ -20,7 +21,9 @@ export function DashboardPage() {
   const user = useAuthStore((s) => s.user);
   const tenantCode = useAuthStore((s) => s.tenantCode);
 
+  const sessionGeneration = useAuthStore((s) => s.sessionGeneration);
   const canReadDashboard = can(user, 'dashboards:read');
+  const canReadStock = can(user, 'inventory:read');
 
   // Legacy data (orders table + status breakdown)
   const [orders, setOrders] = useState<Order[]>([]);
@@ -28,14 +31,18 @@ export function DashboardPage() {
   // BI data (from S6-3 Dashboard API)
   const [kpiCards, setKpiCards] = useState<KpiCardType[]>([]);
   const [salesTrend, setSalesTrend] = useState<ChartDataPoint[]>([]);
+  const [stock, setStock] = useState<{ generation: number; items: StockView[] } | null>(null);
+  const currentStock = stock?.generation === sessionGeneration ? stock.items : null;
   const [status, setStatus] = useState<Record<Section, 'loading' | 'success' | 'error'>>({ summary: 'loading', trend: 'loading', orders: 'loading', stock: 'loading' });
   const [errors, setErrors] = useState<Partial<Record<Section, string>>>({});
   const attempts = useRef<Record<Section, number>>({ summary: 0, trend: 0, orders: 0, stock: 0 });
   const load = useCallback(async (section: Section) => {
+    if (section === 'stock' && !canReadStock) return;
     const attempt = ++attempts.current[section];
     const current = () => attempts.current[section] === attempt;
     setStatus(s => ({ ...s, [section]: 'loading' }));
     setErrors(s => ({ ...s, [section]: undefined }));
+    if (section === 'stock') setStock({ generation: sessionGeneration, items: [] });
     try {
       if (section === 'summary') {
         const response = await dashboardService.getKpiSummary();
@@ -46,7 +53,10 @@ export function DashboardPage() {
       } else if (section === 'orders') {
         const response = await orderService.getAll(1, 50);
         if (current()) setOrders(response.data.data.items);
-      } else { await inventoryService.getStocks(1, 50); }
+      } else {
+        const response = await inventoryService.getStocks(1, 5);
+        if (current()) setStock({ generation: sessionGeneration, items: response.data.data.items });
+      }
       if (current()) setStatus(s => ({ ...s, [section]: 'success' }));
     } catch (error) {
       if (!current()) return;
@@ -57,16 +67,20 @@ export function DashboardPage() {
         : 'This section could not be loaded. Please retry.' }));
       setStatus(s => ({ ...s, [section]: 'error' }));
     }
-  }, []);
+  }, [canReadStock, sessionGeneration]);
   useEffect(() => {
-    const sections: Section[] = canReadDashboard ? ['summary', 'trend', 'orders', 'stock'] : ['orders', 'stock'];
+    if (!user?.id) return;
+    const sections: Section[] = ['orders'];
+    if (canReadDashboard) sections.push('summary', 'trend');
+    if (canReadStock) sections.push('stock');
+    else setStock(null);
     if (!canReadDashboard) {
       setKpiCards([]);
       setSalesTrend([]);
     }
     void Promise.allSettled(sections.map(load));
     return () => { for (const section of Object.keys(sectionLabels) as Section[]) attempts.current[section]++; };
-  }, [load, tenantCode, user?.id, canReadDashboard]);
+  }, [load, tenantCode, user?.id, canReadDashboard, canReadStock]);
   const sectionState = (section: Section) => status[section] === 'loading'
     ? <p role="status" className="text-sm text-gray-500">Loading {sectionLabels[section]}…</p>
     : errors[section] ? <div role="alert" className="my-3 rounded-md bg-amber-50 px-4 py-3 text-sm text-amber-900">
@@ -107,10 +121,35 @@ export function DashboardPage() {
         {can(user, 'inventory:adjustments:read') && <Link to="/inventory/adjustments" className="underline">Stock requests: review adjustments</Link>}
         {can(user, 'pricing:read') && <Link to="/pricing" className="underline">Pricing: check product prices</Link>}
       </section>
-      {sectionState('stock')}
+      {canReadStock && (
+        <section aria-label="Stock overview" className="mb-6 rounded-xl border border-gray-200 bg-white p-4">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <h2 className="font-semibold">Stock overview</h2>
+            <Link to="/inventory" className="text-sm text-primary-700 underline">View all stock</Link>
+          </div>
+          {currentStock === null
+            ? <p role="status" className="text-sm text-gray-500">Loading Stock…</p>
+            : sectionState('stock')}
+          {currentStock !== null && status.stock === 'success' && (
+            currentStock.length === 0
+              ? <p className="mt-2 text-sm text-gray-600">No stock records yet.</p>
+              : <table className="mt-2 w-full text-sm">
+                  <thead><tr><th scope="col" className="text-left">Product / SKU</th><th scope="col" className="text-right">On hand</th></tr></thead>
+                  <tbody className="divide-y divide-gray-200">
+                    {currentStock.map(item => (
+                      <tr key={item.sku_id}>
+                        <td className="py-2 pr-3 break-words">{item.sku_name} · {item.sku_code}</td>
+                        <td className="py-2 text-right tabular-nums">{item.quantity_on_hand}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+          )}
+        </section>
+      )}
         <div className="space-y-6">
           {/* First-use state: show guidance when there is no data at all */}
-          {status.orders === 'success' && status.stock === 'success' &&
+          {status.orders === 'success' && (!canReadStock || (status.stock === 'success' && currentStock?.length === 0)) &&
             (!canReadDashboard || (status.summary === 'success' && status.trend === 'success')) && orders.length === 0 && kpiCards.length === 0 && salesTrend.length === 0 && (
             <EmptyState
               icon={HomeIcon}

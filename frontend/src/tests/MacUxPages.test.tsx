@@ -58,7 +58,7 @@ afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 describe('Mac dashboard partial failure', () => {
   beforeEach(() => {
     const user = useAuthStore.getState().user!;
-    useAuthStore.setState({ user: { ...user, permissions: [...user.permissions, 'dashboards:read'] } });
+    useAuthStore.setState({ user: { ...user, permissions: [...user.permissions, 'dashboards:read', 'inventory:read'] } });
   });
   it('skips KPI and trend for an unauthorized user while preserving other section errors', async () => {
     const user = useAuthStore.getState().user!;
@@ -67,9 +67,43 @@ describe('Mac dashboard partial failure', () => {
     mount(<DashboardPage />);
     expect(await screen.findByText('Visible customer')).toBeInTheDocument();
     expect(await screen.findByRole('alert')).toHaveTextContent('Stock: This section could not be loaded');
+    expect(screen.queryByText('No stock records yet.')).not.toBeInTheDocument();
     expect(dashboardService.getKpiSummary).not.toHaveBeenCalled();
     expect(dashboardService.getSalesTrend).not.toHaveBeenCalled();
     expect(screen.queryByText('Cash received')).not.toBeInTheDocument();
+  });
+  it('waits for permissions and does not request or display stock for sales', async () => {
+    const user = useAuthStore.getState().user!;
+    useAuthStore.setState({ user: null });
+    mount(<DashboardPage />);
+    expect(inventoryService.getStocks).not.toHaveBeenCalled();
+    expect(screen.queryByText('Loading Stock…')).not.toBeInTheDocument();
+
+    act(() => useAuthStore.setState({ user: { ...user, roles: ['staff_sales'], permissions: ['orders:read', 'orders:create', 'skus:read', 'pricing:read'] } }));
+    await screen.findByText('Visible customer');
+    expect(inventoryService.getStocks).not.toHaveBeenCalled();
+    expect(screen.queryByRole('region', { name: 'Stock overview' })).not.toBeInTheDocument();
+  });
+  it('renders a successful stock result and clears it when permission is removed', async () => {
+    vi.mocked(inventoryService.getStocks).mockResolvedValueOnce(envelope({
+      items: [{ sku_id: 'same-sku', sku_code: 'CASE-5', sku_name: 'Case', quantity_on_hand: '5.00' }],
+    }));
+    mount(<DashboardPage />);
+    const stock = await screen.findByRole('region', { name: 'Stock overview' });
+    expect(await within(stock).findByText('5.00')).toBeVisible();
+    expect(within(stock).getByRole('cell', { name: /CASE-5/ })).toBeVisible();
+
+    const user = useAuthStore.getState().user!;
+    act(() => useAuthStore.setState({ user: { ...user, permissions: user.permissions.filter(p => p !== 'inventory:read') } }));
+    expect(screen.queryByRole('region', { name: 'Stock overview' })).not.toBeInTheDocument();
+    expect(screen.queryByText('5.00')).not.toBeInTheDocument();
+    expect(inventoryService.getStocks).toHaveBeenCalledTimes(1);
+  });
+  it('shows the empty stock state only after a successful read', async () => {
+    mount(<DashboardPage />);
+    const stock = await screen.findByRole('region', { name: 'Stock overview' });
+    expect(await within(stock).findByText('No stock records yet.')).toBeVisible();
+    expect(within(stock).queryByRole('alert')).not.toBeInTheDocument();
   });
   it('shows a verified zero separately from pending revenue recognition', async () => {
     vi.mocked(dashboardService.getKpiSummary).mockResolvedValue(envelope({

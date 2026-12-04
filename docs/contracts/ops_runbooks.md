@@ -144,6 +144,33 @@ Use case: heavy imports / long jobs.
 5) Run smoke tests.
 6) Document timestamps and outcomes.
 
+### 5.3 Supervised restore handoff (local candidate)
+
+Use the [paired database and product-media runbook](../runbooks/product-image-backup-restore.md).
+Inventory and verify completed export payloads and metadata separately. This
+handoff requires a reachable source supervisor. Keep source application
+credentials fenced, and verify the source drain, physical target identity and
+backup binding before issuing or consuming a permit. Do not move the source
+queue marker to the target.
+
+The infrastructure operator provisions the root-owned
+`/etc/mpango/queue-restore/request.json` in the target runtime. Keep signing
+and revocation authority outside the application. Supply the protected
+supervisor endpoint, expected peer UID and the exact issued permit. For a
+first claim keep the target queue marker absent. The target application checks
+the complete restored job snapshot under its Owner lock. For a resume, retain
+the target marker and persisted Owner. Both must match the same original
+decision, generation, runtime identity and unfinished startup state. The
+prior writer must be proven exited in the same PID namespace. A missing or
+mismatched marker requires manual reconciliation; preserve both sides and
+the existing permit ID. Do not issue another permit after an unknown outcome.
+
+After verified activation, the operator retires the restore request before
+a later ordinary restart, using the established stop and CLOSED checks.
+Do not lift source isolation. Confirm business records and compare protected
+product-image and completed-export bytes via the verified target application.
+Database/media restore, an Owner row, or readiness alone is insufficient.
+
 ---
 
 ## 6. Incident triage (quick)

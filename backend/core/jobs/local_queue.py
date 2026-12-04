@@ -549,6 +549,8 @@ class LocalJobQueue(JobQueue):
             if journal is not None and journal['phase'] != 'COMPLETE':
                 raise JobRecoveryRequired('JOB_RECOVERY_HANDOFF_INCOMPLETE')
             if row is not None:
+                if isinstance(row.payload, dict) and 'restore_handoff' in row.payload:
+                    raise JobRecoveryRequired('JOB_RESTORE_HANDOFF_CONFIRMATION_REQUIRED')
                 self._check_reboot_handoff(row.payload)
             marker = self._read_generation()
             self._check_reboot_handoff(marker)
@@ -819,10 +821,15 @@ class LocalJobQueue(JobQueue):
             self._generation = uuid.uuid4().hex
             self._planned_reboot_handoff = None
             self._planned_reboot_complete = False
+        from core.jobs.restore_handoff import claim_supervised_restore, load_restore_request
+        restore_request = load_restore_request()
         self.state = QueueState.STARTING
         try:
             await self._acquire_owner()
-            await self._claim_generation()
+            if restore_request is None:
+                await self._claim_generation()
+            else:
+                await claim_supervised_restore(self, restore_request)
             await self._recover()
             await self._ensure_owner()
             if self._planned_reboot_handoff is not None:
@@ -845,7 +852,7 @@ class LocalJobQueue(JobQueue):
             from jobs.export_jobs import export_io_pending
             if export_io_pending(self._io_keys()):
                 self.state = QueueState.INCOMPLETE
-            elif self._planned_reboot_handoff is not None and not self._planned_reboot_complete:
+            elif restore_request is not None or (self._planned_reboot_handoff is not None and not self._planned_reboot_complete):
                 await self._release_owner()
                 self.state = QueueState.INCOMPLETE
             else:

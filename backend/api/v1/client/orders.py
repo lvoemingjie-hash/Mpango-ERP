@@ -14,6 +14,7 @@ Order State Machine (client-visible):
 Internal mapping:
     draft        → CREATED
     confirmed    → CONFIRMED
+    partially_paid → CONFIRMED
     paid         → CONFIRMED  (payment detail hidden from client)
     fulfilled    → DELIVERED
     cancelled    → CANCELLED
@@ -247,17 +248,20 @@ async def list_orders(
     """
     from models.order import OrderStatus
 
-    # Map client-visible status back to internal statuses for filtering
-    internal_status = None
-    if order_status:
-        status_map = {
+    visible_status = order_status.upper() if order_status else None
+    if visible_status == "CONFIRMED":
+        internal_status = tuple(
+            state for state in OrderStatus
+            if map_order_status_for_client(state.value) == visible_status
+        )
+    else:
+        # Keep the existing single-state behavior for the other filters.
+        internal_status = {
             "CREATED": OrderStatus.DRAFT,
-            "CONFIRMED": OrderStatus.CONFIRMED,
             "DELIVERED": OrderStatus.FULFILLED,
             "CANCELLED": OrderStatus.CANCELLED,
             "RETURNED": OrderStatus.RETURNED,
-        }
-        internal_status = status_map.get(order_status.upper())
+        }.get(visible_status)
 
     orders, total = await get_orders_for_retailer(
         db=db,

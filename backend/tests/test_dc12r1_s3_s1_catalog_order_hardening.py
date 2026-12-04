@@ -830,6 +830,118 @@ class TestSameSchemaWrongEntityExclusion:
             await db.execute(text(f'DELETE FROM "{sch_a}".orders WHERE id = :id'), {"id": str(wrong_oid)})
             await db.commit()
 
+    async def test_confirmed_filter_matches_display_across_pages(
+        self, s3_client, two_tenants, s2_clean_db, provisioned_pool
+    ):
+        import json
+
+        from sqlalchemy import text
+
+        db, reg = s2_clean_db
+        _, code_b, schema_b, email, password, uid_a, uid_b = two_tenants
+        supplier_a = provisioned_pool.tenants["a"]
+        supplier_b = provisioned_pool.tenants["b"]
+        schema_a = supplier_a["schema"]
+        ws_a, ws_b = supplier_a["ws_id"], supplier_b["ws_id"]
+        retailer_a = await _resolve_binding(db, ws_a, uid_a)
+        retailer_b = await _resolve_binding(db, ws_b, uid_b)
+        foreign_retailer = await _create_retailer(db, name="Filter control", registry=reg)
+        foreign_user = await _create_retailer_user(
+            db, tenant_schema=schema_a, email=f"{uuid.uuid4().hex}@example.com",
+            password=_TWO_TENANT_PW, registry=reg,
+        )
+        await _grant_retailer_operator(db, tenant_schema=schema_a, user_id=foreign_user)
+        await _create_binding(db, wholesaler_id=ws_a, retailer_id=foreign_retailer,
+                              tenant_user_id=foreign_user, registry=reg)
+        own = {
+            "confirmed": "CONFIRMED", "partially_paid": "CONFIRMED", "paid": "CONFIRMED",
+            "draft": "CREATED", "fulfilled": "DELIVERED", "cancelled": "CANCELLED",
+            "voided": "CANCELLED", "returned": "RETURNED",
+        }
+        rows = [(name, schema_a, ws_a, retailer_a, name) for name in own]
+        rows += [
+            ("other_retailer", schema_a, ws_a, foreign_retailer, "confirmed"),
+            ("other_supplier_same_schema", schema_a, ws_b, retailer_a, "paid"),
+            ("other_supplier", schema_b, ws_b, retailer_b, "partially_paid"),
+        ]
+        ids = {name: str(uuid.uuid5(uuid.NAMESPACE_URL, f"mpango:test:client-order-filter:{name}"))
+               for name, *_ in rows}
+
+        async def pages(token, count, status=None):
+            result = []
+            for page in range(1, count + 1):
+                params = {"page": page, "size": 2}
+                if status is not None:
+                    params["status"] = status
+                response = await s3_client.get(
+                    "/api/v1/client/orders", params=params,
+                    headers={"Authorization": f"Bearer {token}"},
+                )
+                assert response.status_code == HTTPStatus.OK
+                data = response.json()["data"]
+                result.append({
+                    "items": [(row["id"], row["status"]) for row in data["items"]],
+                    "pagination": data["pagination"],
+                })
+            return result
+
+        try:
+            for rank, (name, schema, supplier, retailer, status) in enumerate(rows):
+                await db.execute(text(
+                    f'INSERT INTO "{schema}".orders '
+                    "(id, wholesaler_id, retailer_id, status, total_amount, currency_snapshot, created_at, is_deleted) "
+                    "VALUES (:id, :supplier, :retailer, :status, 100, 'KES', "
+                    "now() + CAST(:rank AS integer) * interval '1 second', false)"
+                ), {"id": ids[name], "supplier": supplier, "retailer": retailer,
+                    "status": status, "rank": rank})
+            await db.commit()
+            token = await _login_retailer(s3_client, two_tenants)
+            other_token = await _login_code(s3_client, code_b, email, password)
+            observed = {
+                "all": await pages(token, 5),
+                "CONFIRMED": await pages(token, 3, "CONFIRMED"),
+                "confirmed": await pages(token, 2, "confirmed"),
+                "CREATED": await pages(token, 1, "CREATED"),
+                "DELIVERED": await pages(token, 1, "DELIVERED"),
+                "CANCELLED": await pages(token, 1, "CANCELLED"),
+                "RETURNED": await pages(token, 1, "RETURNED"),
+                "unknown": await pages(token, 1, "unknown"),
+                "supplier_b_confirmed": await pages(other_token, 1, "CONFIRMED"),
+            }
+            print("CLIENT_ORDER_FILTER_EVIDENCE=" + json.dumps({"ids": ids, "results": observed}))
+        finally:
+            await db.rollback()
+            for name, schema, *_ in rows:
+                await db.execute(text(f'DELETE FROM "{schema}".orders WHERE id = :id'),
+                                 {"id": ids[name]})
+            await db.commit()
+
+        def check_collection(key, expected):
+            result = observed[key]
+            items = [item for page in result for item in page["items"]]
+            assert items == expected, key
+            for number, page in enumerate(result, start=1):
+                assert page["pagination"] == {
+                    "page": number, "size": 2, "total": len(expected),
+                    "pages": (len(expected) + 1) // 2,
+                }, key
+                assert page["items"] == expected[(number - 1) * 2:number * 2], key
+            return items
+
+        all_items = check_collection("all", [(ids[name], own[name]) for name in reversed(own)])
+        for query, name in (("CREATED", "draft"), ("DELIVERED", "fulfilled"),
+                            ("CANCELLED", "cancelled"), ("RETURNED", "returned")):
+            check_collection(query, [(ids[name], own[name])])
+        assert observed["unknown"][0] == observed["all"][0]
+        expected = [(ids[name], "CONFIRMED") for name in ("paid", "partially_paid", "confirmed")]
+        filtered = check_collection("CONFIRMED", expected)
+        assert {order_id for order_id, _ in filtered} == {
+            order_id for order_id, status in all_items if status == "CONFIRMED"
+        }
+        check_collection("confirmed", expected)
+        check_collection("supplier_b_confirmed", [(ids["other_supplier"], "CONFIRMED")])
+
+
     async def test_detail_wrong_wholesaler_404(
         self, s3_client, two_tenants, s2_clean_db
     ):

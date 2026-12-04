@@ -218,7 +218,7 @@ async def get_orders_for_retailer(
     retailer_id: str,
     page: int = 1,
     size: int = 20,
-    status_filter: Optional[OrderStatus] = None,
+    status_filter: OrderStatus | tuple[OrderStatus, ...] | None = None,
 ) -> Tuple[List[Order], int]:
     """DC-12R1-S3-S1-R1: retailer-specific paginated order list.
 
@@ -248,9 +248,14 @@ async def get_orders_for_retailer(
         .where(Order.retailer_id == retailer_uuid)
     )
 
-    if status_filter:
-        base_query = base_query.where(Order.status == status_filter)
-        count_query = count_query.where(Order.status == status_filter)
+    if status_filter is not None:
+        status_matches = (
+            Order.status.in_(status_filter)
+            if isinstance(status_filter, tuple)
+            else Order.status == status_filter
+        )
+        base_query = base_query.where(status_matches)
+        count_query = count_query.where(status_matches)
 
     count_result = await db.execute(count_query)
     total = count_result.scalar_one()

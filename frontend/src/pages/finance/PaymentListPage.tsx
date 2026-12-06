@@ -1,5 +1,5 @@
 import { useEffect, useState, useCallback } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { paymentService, type PaymentListItem } from '@/services/paymentService';
 import { formatMoney } from '@/utils/printFormat';
 import { PageHeader } from '@/components/layout/PageHeader';
@@ -209,6 +209,14 @@ export function PaymentListPage() {
                       }`}>
                         {p.status.charAt(0).toUpperCase() + p.status.slice(1)}
                       </span>
+                      {p.status === 'completed' && p.receipt_declaration_id && (
+                        <Link
+                          to={`/declarations/${encodeURIComponent(p.receipt_declaration_id)}/receipt`}
+                          className="mt-1 block w-fit font-medium text-primary-700 underline"
+                        >
+                          View receipt
+                        </Link>
+                      )}
                     </td>
                   </tr>
                 ))}

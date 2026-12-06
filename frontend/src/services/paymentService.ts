@@ -15,11 +15,12 @@ export interface PaymentData {
 
 export type PaymentCurrencyStatus = 'KNOWN' | 'LEGACY_CURRENCY_UNVERIFIED';
 
-/** List-GET only: PaymentData plus the paying order's currency snapshot.
+/** List-GET only: PaymentData plus the paying order's currency snapshot and receipt target.
  *  Detail GET and POST responses do not carry these fields. */
 export interface PaymentListItem extends PaymentData {
   currency: string | null;
   currency_status: PaymentCurrencyStatus;
+  receipt_declaration_id?: string | null;
 }
 
 export interface PaymentListData {

@@ -382,6 +382,54 @@ class TestReceipt:
         assert r.status_code == HTTPStatus.OK, r.text
         assert r.json()["data"]["receipt_number"] == info["receipt_number"]
 
+    async def test_payment_history_links_two_receipts_and_excludes_pending(
+        self, i2b_client, two_tenants, s2_clean_db, cashier_identity
+    ):
+        db, _ = s2_clean_db
+        ws_id, schema = _pool_a()["ws_id"], _pool_a()["schema"]
+        retailer_id = await _resolve_binding_retailer(db, ws_id, two_tenants[5])
+        order_id = await _seed_confirmed_order(db, schema, ws_id, retailer_id)
+        merchant = _headers(await _cashier_token(i2b_client, cashier_identity))
+        retailer = _headers(await _login_retailer(i2b_client, two_tenants))
+
+        expected = {}
+        for amount, received, still_due in [("40.00", 0, 100), ("60.00", 40, 60)]:
+            declared = await i2b_client.post(
+                f"/api/v1/client/orders/{order_id}/declare",
+                json={"declared_amount": amount, "method": "cash"},
+                headers={**retailer, "X-Declaration-Idempotency-Key": f"history-{uuid.uuid4().hex}"},
+            )
+            assert declared.status_code == HTTPStatus.CREATED
+            declaration_id = declared.json()["data"]["id"]
+            receipt_path = f"/api/v1/declarations/{declaration_id}/receipt"
+            assert (await i2b_client.get(receipt_path, headers=merchant)).status_code == HTTPStatus.NOT_FOUND
+
+            finance = await i2b_client.get("/api/v1/finance/receivables/orders", headers=merchant)
+            assert finance.status_code == HTTPStatus.OK
+            row = next(r for r in finance.json()["data"]["items"] if r["order_id"] == str(order_id))
+            assert (row["cash_paid"], row["balance_due"]) == (received, still_due)
+
+            confirmed = await i2b_client.post(f"/api/v1/declarations/{declaration_id}/confirm", headers=merchant)
+            assert confirmed.status_code == HTTPStatus.OK
+            expected[Decimal(amount)] = (declaration_id, confirmed.json()["data"]["receipt_number"])
+
+        history = await i2b_client.get(f"/api/v1/payments?order_id={order_id}", headers=merchant)
+        assert history.status_code == HTTPStatus.OK
+        data = history.json()["data"]
+        assert data["pagination"]["total"] == len(data["items"]) == 2
+        for payment in data["items"]:
+            amount = Decimal(str(payment["amount"]))
+            declaration_id, number = expected.pop(amount)
+            assert payment["receipt_declaration_id"] == declaration_id
+            receipt_path = f"/api/v1/declarations/{payment['receipt_declaration_id']}/receipt"
+            receipt = await i2b_client.get(receipt_path, headers=merchant)
+            assert receipt.status_code == HTTPStatus.OK
+            doc = receipt.json()["data"]
+            assert (doc["order_id"], doc["currency"], doc["receipt_number"]) == (str(order_id), "KES", number)
+            assert Decimal(doc["confirmed_amount"]) == amount
+            assert (await i2b_client.get(receipt_path, headers=retailer)).status_code == HTTPStatus.FORBIDDEN
+        assert not expected
+
     async def test_pending_declaration_receipt_fail_closed(
         self, i2b_client, two_tenants, s2_clean_db
     ):

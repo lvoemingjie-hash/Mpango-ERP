@@ -104,7 +104,7 @@ export function FinancePage() {
         ? 'All receivables'
         : tab === 'credit_receivable'
             ? 'Credit receivables'
-            : 'Unpaid orders';
+            : 'Non-credit balances';
     const pageContextLabel = totalPages > 0 ? `Page ${page} of ${totalPages}` : null;
 
     // Canonicalize invalid/noisy query params while keeping the URL as the source of truth.
@@ -220,7 +220,7 @@ export function FinancePage() {
                 description={
                     summary?.generated_at
                         ? `Credit sales and outstanding balances generated on ${new Date(summary.generated_at).toLocaleString()}`
-                        : 'Track credit sales, unpaid orders, and repayment follow-up'
+                        : 'Track credit sales, outstanding balances, and repayment follow-up'
                 }
                 action={
                     <div className="flex items-center gap-3">
@@ -386,7 +386,7 @@ export function FinancePage() {
                                             ? `All (${totalItems})`
                                             : t === 'credit_receivable'
                                                 ? 'Credit'
-                                                : 'Unpaid'}
+                                                : 'Non-credit'}
                                     </button>
                                 ))}
                             </div>
@@ -398,11 +398,11 @@ export function FinancePage() {
                             <tr>
                                 <th scope="col" className="px-6 py-3 text-left font-medium text-gray-500">Order</th>
                                 <th scope="col" className="px-6 py-3 text-left font-medium text-gray-500">Retailer</th>
-                                <th scope="col" className="px-6 py-3 text-left font-medium text-gray-500">Type</th>
-                                <th scope="col" className="px-6 py-3 text-left font-medium text-gray-500">Status</th>
+                                <th scope="col" className="px-6 py-3 text-left font-medium text-gray-500">Balance type</th>
+                                <th scope="col" className="px-6 py-3 text-left font-medium text-gray-500">Order status</th>
                                 <th scope="col" className="px-6 py-3 text-right font-medium text-gray-500">Total</th>
-                                <th scope="col" className="px-6 py-3 text-right font-medium text-gray-500">Paid</th>
-                                <th scope="col" className="px-6 py-3 text-right font-medium text-gray-500">Balance</th>
+                                <th scope="col" className="px-6 py-3 text-right font-medium text-gray-500">Received</th>
+                                <th scope="col" className="px-6 py-3 text-right font-medium text-gray-500">Still due</th>
                                 <th scope="col" className="px-6 py-3 text-right font-medium text-gray-500">Age</th>
                                 <th scope="col" className="px-6 py-3 text-right font-medium text-gray-500">Next Action</th>
                             </tr>
@@ -436,7 +436,9 @@ export function FinancePage() {
                                                     ? 'bg-blue-100 text-blue-700'
                                                     : 'bg-gray-100 text-gray-600'
                                             }`}>
-                                                {r.classification === 'credit_receivable' ? 'Credit' : 'Unpaid'}
+                                                {r.classification === 'credit_receivable'
+                                                    ? 'Credit receivable'
+                                                    : r.classification === 'unpaid_order' ? 'Non-credit balance' : '—'}
                                             </span>
                                         </td>
                                         <td className="px-6 py-4">
@@ -450,7 +452,7 @@ export function FinancePage() {
                                             {formatCurrency(r.cash_paid, r.currency ?? null)}
                                         </td>
                                         <td className={`px-6 py-4 text-right font-medium ${hasBalance ? 'text-red-600' : 'text-green-600'}`}>
-                                            {hasBalance ? formatCurrency(r.balance_due, r.currency ?? null) : 'Settled'}
+                                            {formatCurrency(r.balance_due, r.currency ?? null)}
                                         </td>
                                         <td className="px-6 py-4 text-right">
                                             <span className={`text-xs font-medium ${agingStyle(r.age_days)}`}>

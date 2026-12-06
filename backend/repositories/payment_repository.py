@@ -165,6 +165,42 @@ class PaymentRepository:
             params,
         )
         rows = [dict(r) for r in result.mappings().all()]
+        completed_ids = [row["id"] for row in rows if row["status"] == "completed"]
+        if completed_ids:
+            # Resolve the page's receipt links from the actual confirmation FK.
+            # A batch read preserves payment pagination; zero or multiple exact
+            # matches mean no link. The receipt route still authorizes every GET.
+            receipts = await db.execute(
+                text(f"""
+                    SELECT p.id, (array_agg(d.id))[1] AS declaration_id
+                    FROM "{safe_schema}".payments p
+                    JOIN "{safe_schema}".payment_declarations d
+                      ON d.confirmation_payment_id = p.id
+                     AND d.order_id = p.order_id AND d.retailer_id = p.retailer_id
+                    JOIN "{safe_schema}".orders o
+                      ON o.id = p.order_id AND o.retailer_id = p.retailer_id
+                     AND o.wholesaler_id = d.wholesaler_id
+                    WHERE p.id = ANY(:payment_ids)
+                      AND d.wholesaler_id = :wholesaler_id
+                      AND p.status = 'completed' AND d.status = 'confirmed'
+                      AND p.is_deleted IS FALSE AND o.is_deleted IS FALSE
+                      AND p.receipt_number ~ :receipt_pattern
+                      AND EXISTS (
+                          SELECT 1 FROM public.wholesaler_retailer_bindings b
+                          WHERE b.wholesaler_id = d.wholesaler_id AND b.retailer_id = d.retailer_id
+                            AND b.status = 'active' AND b.is_deleted IS FALSE
+                      )
+                    GROUP BY p.id HAVING COUNT(*) = 1
+                """),
+                {
+                    "payment_ids": completed_ids,
+                    "wholesaler_id": uuid.UUID(hex=safe_schema[2:]),
+                    "receipt_pattern": r"^RCT-[0-9]{8}-[0-9]{6}$",
+                },
+            )
+            receipt_by_payment = {pid: did for pid, did in receipts.all()}
+            for row in rows:
+                row["receipt_declaration_id"] = receipt_by_payment.get(row["id"])
         return rows, total
 
     async def get_by_id(

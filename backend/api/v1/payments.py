@@ -34,15 +34,17 @@ def _payment_row_to_data(row) -> PaymentData:
 
 
 def _payment_list_item(row) -> dict:
-    """List-GET projection: PaymentData plus the paying order's currency
-    snapshot.  orders.currency_snapshot in the same validated tenant schema
-    is the only currency authority; NULL/missing is reported explicitly as
-    unverified, never defaulted from country/locale.  Detail GET and the
-    retired POST keep the shared PaymentData contract untouched."""
+    """List-GET projection: currency snapshot and a verified receipt link target.
+
+    A null declaration id means no reliable link for this payment. Detail GET
+    and the retired POST keep the shared PaymentData contract untouched.
+    """
     item = _payment_row_to_data(row).model_dump()
     snapshot = row.get("currency_snapshot")
     item["currency"] = snapshot
     item["currency_status"] = "KNOWN" if snapshot else "LEGACY_CURRENCY_UNVERIFIED"
+    declaration_id = row.get("receipt_declaration_id")
+    item["receipt_declaration_id"] = str(declaration_id) if declaration_id is not None else None
     return item
 
 

@@ -128,6 +128,12 @@ export function ReceiptPrintPage({ mode }: ReceiptPrintPageProps) {
             <dd className="text-gray-900">{doc.supplier_name}</dd>
             <dt className="text-gray-500">Retailer</dt>
             <dd className="text-gray-900">{doc.retailer_name}</dd>
+            {mode === 'cashier' && (
+              <>
+                <dt className="text-gray-500">Order ID</dt>
+                <dd className="break-all font-mono text-gray-900">{doc.order_id}</dd>
+              </>
+            )}
             <dt className="text-gray-500">Method</dt>
             <dd className="text-gray-900">{doc.method}</dd>
             <dt className="text-gray-500">Amount received</dt>

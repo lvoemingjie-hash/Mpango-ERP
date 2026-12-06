@@ -8,6 +8,7 @@ import type { Order } from '@/types/order';
 import type { StockView } from '@/types/inventory';
 import { Link } from 'react-router-dom';
 import { can } from '@/utils/permissions';
+import { STOCK_ADJUSTMENT_SECTIONS, wholesalerNavigation } from '@/utils/wholesalerNavigation';
 import type { KpiCard as KpiCardType, ChartDataPoint } from '@/services/dashboardService';
 
 import { PageHeader } from '@/components/layout/PageHeader';
@@ -23,7 +24,17 @@ export function DashboardPage() {
 
   const sessionGeneration = useAuthStore((s) => s.sessionGeneration);
   const canReadDashboard = can(user, 'dashboards:read');
-  const canReadStock = can(user, 'inventory:read');
+  const navigation = wholesalerNavigation(user);
+  const canReadStock = navigation.stock;
+  const stockRequestForm = `/inventory/adjustments#${STOCK_ADJUSTMENT_SECTIONS.request}`;
+  const stockRequestList = `/inventory/adjustments#${STOCK_ADJUSTMENT_SECTIONS.list}`;
+  const setupSteps = [
+    navigation.products ? { to: '/skus', label: navigation.addProducts ? 'Add products and pack sizes' : 'View products' } : null,
+    navigation.stock ? { to: '/inventory', label: 'Check stock' } : null,
+    navigation.pricing ? { to: '/pricing', label: 'Review prices' } : null,
+    navigation.inviteCustomers ? { to: '/retailers/invite', label: 'Invite a customer' } : null,
+    navigation.sales ? { to: '/orders', label: 'Review orders' } : null,
+  ].filter(step => step !== null);
 
   // Legacy data (orders table + status breakdown)
   const [orders, setOrders] = useState<Order[]>([]);
@@ -104,23 +115,28 @@ export function DashboardPage() {
         description={`Welcome back${user?.full_name ? `, ${user.full_name}` : ''}.${tenantCode ? ` (${tenantCode})` : ''}`}
       />
 
-      <section aria-label="Getting started" className="my-5 rounded-xl border bg-white p-4">
-        <h2 className="font-semibold">Set up your business</h2>
-        <p className="mt-1 text-sm text-gray-600">Add products and pack sizes, check opening stock and prices, invite customers, then review your first order.</p>
-        <div className="mt-3 flex flex-wrap gap-3 text-sm text-primary-700">
-          {can(user, 'skus:read') && <Link to="/skus" className="underline">1. Products and packaging</Link>}
-          {can(user, 'inventory:read') && <Link to="/inventory" className="underline">2. Check stock</Link>}
-          {can(user, 'pricing:read') && <Link to="/pricing" className="underline">3. Review prices</Link>}
-          {can(user, 'invitations:create') && <Link to="/retailers/invite" className="underline">4. Invite a customer</Link>}
-          {can(user, 'orders:read') && <Link to="/orders" className="underline">5. Review orders</Link>}
+      <section aria-label="Your work shortcuts" className="my-5">
+        {navigation.requestStock && <p className="mb-2 text-sm text-gray-600">Start an inbound stock request here. Stock updates after approval.</p>}
+        <div className="flex flex-wrap gap-3 text-sm text-primary-700">
+          {navigation.requestStock && <Link to={stockRequestForm} className="font-semibold underline">Request stock adjustment</Link>}
+          {navigation.stockRequests && <Link to={stockRequestList} className="underline">View stock requests</Link>}
+          {navigation.reviewStock && <Link to={stockRequestList} className="underline">Review stock requests</Link>}
+          {navigation.team && <Link to="/users" className="underline">Manage employees</Link>}
+          {navigation.sales && <Link to="/orders" className="underline">Sales: review orders</Link>}
+          {navigation.declarations && <Link to="/declarations" className="underline">
+            {navigation.confirmDeclarations ? 'Declarations: verify incoming payments' : 'View payment declarations'}
+          </Link>}
+          {navigation.pricing && <Link to="/pricing" className="underline">Pricing: check product prices</Link>}
         </div>
       </section>
-      <section aria-label="Your work shortcuts" className="mb-5 flex flex-wrap gap-3 text-sm text-primary-700">
-        {can(user, 'orders:read') && <Link to="/orders" className="underline">Sales: review orders</Link>}
-        {can(user, 'payments:read') && <Link to="/declarations" className="underline">Declarations: verify incoming payments</Link>}
-        {can(user, 'inventory:adjustments:read') && <Link to="/inventory/adjustments" className="underline">Stock requests: review adjustments</Link>}
-        {can(user, 'pricing:read') && <Link to="/pricing" className="underline">Pricing: check product prices</Link>}
-      </section>
+      {setupSteps.length > 0 && (
+        <section aria-label="Getting started" className="my-5 rounded-xl border bg-white p-4">
+          <h2 className="font-semibold">Getting started</h2>
+          <div className="mt-3 flex flex-wrap gap-3 text-sm text-primary-700">
+            {setupSteps.map(({ to, label }, index) => <Link key={to} to={to} className="underline">{index + 1}. {label}</Link>)}
+          </div>
+        </section>
+      )}
       {canReadStock && (
         <section aria-label="Stock overview" className="mb-6 rounded-xl border border-gray-200 bg-white p-4">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -154,7 +170,7 @@ export function DashboardPage() {
             <EmptyState
               icon={HomeIcon}
               title="Welcome to your dashboard"
-              description="Your business overview will appear here as you get started. Add products, create orders, and onboard customers to see your metrics come to life."
+              description="Your workspace overview will appear here when activity is available."
             />
           )}
 
@@ -216,7 +232,7 @@ export function DashboardPage() {
                   </div>
                 ))}
                 {status.orders === 'success' && orders.length === 0 && (
-                  <p className="text-sm text-gray-400">No orders yet. Create your first order to see status breakdown here.</p>
+                  <p className="text-sm text-gray-400">No orders yet.</p>
                 )}
               </div>
             </div>
@@ -258,7 +274,7 @@ export function DashboardPage() {
                   {status.orders === 'success' && orders.length === 0 && (
                     <tr>
                       <td colSpan={4} className="px-6 py-8 text-center text-gray-400">
-                        No orders yet. Go to Sales to create your first order.
+                        No orders yet.
                       </td>
                     </tr>
                   )}

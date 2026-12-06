@@ -11,6 +11,7 @@ import type { ApiResponse, PaginatedData } from '@/types/api';
 
 const ADMIN_PERMISSIONS = [
   'dashboards:read',
+  'finance:read',
   'inventory:read',
   'inventory:update',
   'orders:create',

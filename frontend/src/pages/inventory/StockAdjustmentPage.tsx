@@ -1,9 +1,10 @@
 import { isAxiosError } from 'axios';
 import { useEffect, useRef, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import { inventoryService } from '@/services/inventoryService';
 import { useAuthStore } from '@/stores/authStore';
 import { can } from '@/utils/permissions';
+import { STOCK_ADJUSTMENT_SECTIONS } from '@/utils/wholesalerNavigation';
 import { normalizeApiError } from '@/utils/errorHandling';
 import type { AdjustmentPolicy, AdjustmentSnapshot, StockAdjustment, StockView } from '@/types/inventory';
 
@@ -11,10 +12,14 @@ export function StockAdjustmentPage() {
   const user=useAuthStore(s=>s.user);
   const [stocks,setStocks]=useState<StockView[]>([]);
   const [rows,setRows]=useState<StockAdjustment[]>([]);
+  const [requestsLoaded, setRequestsLoaded] = useState(false);
   const [canApprove,setCanApprove]=useState(false);
   const [approvalPolicy,setApprovalPolicy]=useState<{ generation: number; policy: AdjustmentPolicy } | null>(null);
   const sessionGeneration=useAuthStore(s=>s.sessionGeneration);
   const [params]=useSearchParams();
+  const { hash } = useLocation();
+  const requestHeading = useRef<HTMLHeadingElement>(null);
+  const requestsHeading = useRef<HTMLHeadingElement>(null);
   const linkedSku=params.get('sku')||'';
   const [sku,setSku]=useState(linkedSku);
   const [snapshot,setSnapshot]=useState<AdjustmentSnapshot|null>(null);
@@ -33,8 +38,13 @@ export function StockAdjustmentPage() {
   async function load() {
     const [stock,response]=await Promise.all([inventoryService.getStocks(),inventoryService.getAdjustmentRequests()]);
     setStocks(stock.data.data.items);setRows(response.items);setCanApprove(response.can_approve);
+    setRequestsLoaded(true);
   }
   useEffect(()=>{void load().catch(e=>setError(normalizeApiError(e)));},[]);
+  useEffect(() => {
+    if (hash === `#${STOCK_ADJUSTMENT_SECTIONS.request}`) requestHeading.current?.focus();
+    if (hash === `#${STOCK_ADJUSTMENT_SECTIONS.list}`) requestsHeading.current?.focus();
+  }, [hash, canRequest]);
   useEffect(() => {
     if (!user?.is_owner) return;
     let current = true;
@@ -96,7 +106,8 @@ export function StockAdjustmentPage() {
           setError(normalizeApiError(err));
         }
       } finally {setBusy(false);}}}>
-      <h2 className="text-lg font-semibold">New adjustment</h2>
+      <h2 id={STOCK_ADJUSTMENT_SECTIONS.request} ref={requestHeading} tabIndex={-1} className="text-lg font-semibold">Request stock adjustment</h2>
+      <p className="text-sm text-gray-600">For inbound stock, choose Gain (+) and enter a positive quantity.</p>
       <label className="block">Product<select aria-label="Product" className="mt-1 min-h-12 w-full rounded border p-2" value={sku} disabled={busy}
         onChange={e=>{setSku(e.target.value);setSnapshot(null);}}><option value="">Select a product</option>
         {linkedSku && sku===linkedSku && !stocks.some(stock=>stock.sku_id===linkedSku) &&
@@ -116,8 +127,10 @@ export function StockAdjustmentPage() {
         Explicit Owner direct adjustment (if enabled)</label>}
       <button className="btn-primary w-full sm:w-auto" disabled={busy||!snapshot}>{busy?'Submitting…':direct?'Apply Owner direct adjustment':'Submit for approval'}</button>
     </form>}
-    <div className="flex items-center justify-between gap-3"><h2 className="text-lg font-semibold">Requests</h2><button className="btn-secondary" disabled={busy} onClick={()=>{setError('');void load().catch(e=>setError(normalizeApiError(e)));}}>Reload requests</button></div>
-    {rows.length===0&&<p>No visible requests yet.</p>}
+    <div className="flex items-center justify-between gap-3"><h2 id={STOCK_ADJUSTMENT_SECTIONS.list} ref={requestsHeading} tabIndex={-1} className="text-lg font-semibold">Stock requests</h2><button className="btn-secondary" disabled={busy} onClick={()=>{setError('');void load().catch(e=>setError(normalizeApiError(e)));}}>Reload requests</button></div>
+    {requestsLoaded && rows.length === 0 && <p>{user?.is_owner || canApprove
+      ? 'No stock requests in this workspace yet.'
+      : 'No stock requests to show yet. You can see only the requests you submit.'}</p>}
     <div className="space-y-4">{rows.map(row=><article key={row.id} className="space-y-3 rounded-xl border bg-white p-4">
       <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="font-semibold">{row.payload.sku_code}</h3><span className="rounded bg-gray-100 px-2 py-1 text-sm">{row.status.replace(/_/g,' ')}</span></div>
       <p>{row.delta} {row.payload.unit} · pack {row.payload.package_quantity}</p><p className="break-words">{row.payload.reason}</p>

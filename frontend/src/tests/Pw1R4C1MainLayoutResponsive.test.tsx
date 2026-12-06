@@ -62,7 +62,7 @@ const testUser = ({
     full_name,
     tenant_id: 'tenant-1',
     tenant_schema: 'tenant_test',
-    permissions: [],
+    permissions: ['orders:read'],
   } as unknown) as CurrentUserData;
 
 describe('PW1-R4-C1 MainLayout responsive + mobile navigation (T1–T11)', () => {

@@ -20,29 +20,27 @@ import {
 } from '@heroicons/react/24/outline';
 import { useAuthStore } from '@/stores/authStore';
 import { isIdentityPlatformOperator } from '@/router/guards';
+import { wholesalerNavigation } from '@/utils/wholesalerNavigation';
 
 interface NavItem {
   label: string;
   path: string;
   icon: React.ComponentType<React.SVGProps<SVGSVGElement>>;
+  access?: keyof ReturnType<typeof wholesalerNavigation>;
 }
 
 const navItems: NavItem[] = [
   { label: 'Home', path: '/', icon: HomeIcon },
-  { label: 'Sales', path: '/orders', icon: ClipboardDocumentListIcon },
-  { label: 'Products', path: '/skus', icon: CubeIcon },
-  { label: 'Stock', path: '/inventory', icon: CubeIcon },
-  { label: 'Finance', path: '/finance', icon: BanknotesIcon },
-  { label: 'Payments', path: '/payments', icon: CreditCardIcon },
-  // F-04 navigation closure: discoverability only for the existing
-  // /declarations queue; reading it still requires the backend's
-  // payments:read and confirming still requires payments:confirm_declaration.
-  { label: 'Declarations', path: '/declarations', icon: ClipboardDocumentCheckIcon },
-  { label: 'Customers', path: '/retailers', icon: BuildingOfficeIcon },
-  { label: 'Pricing', path: '/pricing', icon: CurrencyDollarIcon },
-  // Temporarily hidden to avoid 404s until implemented
-  // { label: 'Team', path: '/users', icon: UsersIcon },
-  // { label: 'Settings', path: '/settings', icon: Cog6ToothIcon },
+  { label: 'Sales', path: '/orders', icon: ClipboardDocumentListIcon, access: 'sales' },
+  { label: 'Products', path: '/skus', icon: CubeIcon, access: 'products' },
+  { label: 'Stock', path: '/inventory', icon: CubeIcon, access: 'stock' },
+  { label: 'Finance', path: '/finance', icon: BanknotesIcon, access: 'finance' },
+  { label: 'Payments', path: '/payments', icon: CreditCardIcon, access: 'payments' },
+  { label: 'Declarations', path: '/declarations', icon: ClipboardDocumentCheckIcon, access: 'declarations' },
+  { label: 'Customers', path: '/retailers', icon: BuildingOfficeIcon, access: 'customers' },
+  { label: 'Pricing', path: '/pricing', icon: CurrencyDollarIcon, access: 'pricing' },
+  { label: 'Stock requests', path: '/inventory/adjustments', icon: CubeIcon, access: 'stockRequests' },
+  { label: 'Team', path: '/users', icon: BuildingOfficeIcon, access: 'team' },
 ];
 
 export interface SidebarProps {
@@ -65,9 +63,13 @@ function SidebarBody() {
   const location = useLocation();
   const user = useAuthStore((s) => s.user);
   const showPlatformNav = isIdentityPlatformOperator(user);
-  const stockItems=user?.is_owner===true||(user?.staff_state==='active'&&user.permissions?.includes('inventory:adjustments:read'))
-    ?[...navItems,{label:'Stock requests',path:'/inventory/adjustments',icon:CubeIcon}]:navItems;
-  const visibleItems=user?.is_owner===true?[...stockItems,{label:'Team',path:'/users',icon:BuildingOfficeIcon}]:stockItems;
+  const navigation = wholesalerNavigation(user);
+  const visibleItems = navItems.filter(item => !item.access || navigation[item.access]);
+  const guidance = [
+    navigation.sales && 'Sales: orders',
+    navigation.declarations && (navigation.confirmDeclarations ? 'Declarations: verify received payments' : 'Declarations: view submissions'),
+    navigation.finance && 'Finance: balances and statements',
+  ].filter(Boolean).join(' · ');
 
   const isActive = (path: string) => {
     if (path === '/') return location.pathname === '/';
@@ -84,7 +86,7 @@ function SidebarBody() {
         <span className="text-lg font-semibold text-gray-900">Mpango ERP</span>
       </div>
 
-      <p className="px-6 pt-3 text-xs text-gray-500">Sales: orders · Declarations: verify received payments · Finance: balances and statements. Access depends on your role.</p>
+      {guidance && <p className="px-6 pt-3 text-xs text-gray-500">{guidance}</p>}
       {/* Navigation */}
       <nav className="flex-1 space-y-1 px-3 py-4 overflow-y-auto">
         {visibleItems.map((item) => {

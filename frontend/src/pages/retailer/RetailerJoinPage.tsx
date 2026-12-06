@@ -438,7 +438,7 @@ function RegisterForm({
           {...register('email')}
         />
         <p id="join-email-hint" className="mt-1 text-xs text-gray-500">
-          Your password setup email is delivered here — it is required.
+          Use an address where you can receive a password setup link.
         </p>
         {errors.email && <p className="mt-1 text-xs text-red-600">{errors.email.message}</p>}
       </div>
@@ -497,11 +497,11 @@ function RegisteredGuidance({ portalCode }: { portalCode: string }) {
     <div className="space-y-4 text-center">
       <h2 className="text-lg font-semibold text-gray-900">Registration complete</h2>
       <p className="text-sm text-gray-600">
-        We have sent you an email with a link to set your password. Open that
-        link to activate your account.
+        If you still need to set a password, check your email for a setup link.
+        If the link does not arrive, contact your supplier.
       </p>
       <p className="text-sm text-gray-600">
-        After setting your password, sign in to your supplier&apos;s portal below.
+        Once you have a password, sign in to your supplier&apos;s portal below.
       </p>
       <Link
         to={`/retail/login?w=${encodeURIComponent(portalCode)}`}

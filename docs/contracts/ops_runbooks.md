@@ -52,6 +52,61 @@ Operational runbooks for:
 - Multi-tenancy sanity: Token claims include tenant_id and tenant_schema.
 - RBAC sanity: Non-admin role calling admin-only endpoint returns 403.
 
+### 1.6 Local credential email acceptance (Owner invitation and retailer setup)
+
+Use a new local project, with its own PostgreSQL, Redis, export and inbox
+volumes. Run the five database setup phases from
+[`backend/scripts/setup.sh`](../../backend/scripts/setup.sh), with separate
+migration and runtime roles. Build the frontend and serve it over a loopback
+HTTPS origin with `/api` forwarded to the backend. Use a stable backend
+hostname and a writable private `EXPORT_DIR` on its own volume for restarts.
+
+Use the existing production-mode settings **inside this isolated project**:
+
+| Setting | Local acceptance value |
+|---|---|
+| `MPANGO_ENV` | `production` |
+| `EMAIL_PROVIDER`, `EMAIL_DELIVERY_MODE` | both `smtp` |
+| `SMTP_HOST`, `SMTP_PORT` | the private inbox SMTP service, e.g. `mailpit:1025` |
+| `SMTP_USER`, `SMTP_PASSWORD` | fresh local-only SMTP credentials, also configured at the inbox |
+| `SMTP_STARTTLS`, `SMTP_USE_TLS` | `true`, `false` for STARTTLS |
+| `EMAIL_FROM` | a synthetic sender under `example.com` |
+| `PUBLIC_FRONTEND_URL` | the exact HTTPS origin, including the port, used by the recipient browser |
+
+For a Compose rehearsal, put the backend, database, Redis and a capture-only
+inbox such as Mailpit on a network with `internal: true`. Disable inbox relay
+and forwarding. Publish only the web gateway and inbox UI on `127.0.0.1`;
+keep SMTP and data services unpublished. The gateway can also join a separate
+network for the loopback bindings; the backend and inbox stay internal. Set up
+the inbox with `MP_SMTP_TLS_CERT`, `MP_SMTP_TLS_KEY`,
+`MP_SMTP_REQUIRE_STARTTLS=true` and `MP_SMTP_AUTH_FILE`. The SMTP certificate
+must match `SMTP_HOST`; trust its local CA in the backend process (for example
+via `SSL_CERT_FILE` on the Linux container). Use the local web certificate in
+the test browser. Supply fresh local secrets and non-default local database
+and Redis URLs. In `staging` or `test`, the two business senders use their
+in-process sink even if SMTP variables are populated. Leave ordinary automated
+tests in sink mode.
+
+1. Sign in as a synthetic Owner provisioned through the normal onboarding
+   flow. In **Employees**, create a pending **Warehouse** employee, select
+   **Send invitation** and confirm with the Owner password. Verify the exact
+   recipient in the local inbox; use the original email link in a separate
+   browser session to join and then sign in as that employee.
+2. In a different session, use **Join your supplier → Supplier code**, verify
+   the supplier, and complete registration with a new synthetic retailer
+   address. Verify that recipient in the inbox; open the original setup link
+   in a fresh session, set the password and sign in to the supplier portal.
+   Use an address under `example.com` for valid synthetic recipients; use a
+   `.test` address only as a negative validation case.
+3. Check that a `.test` employee address gets email guidance (422) and a
+   refused Owner action gets permission feedback (403). Stop only this
+   project's inbox and repeat both sends with fresh recipients: neither may
+   show success on the SMTP failure. Restore the inbox after the check.
+
+An HTTP success or SMTP server acceptance alone does not prove inbox delivery.
+Record the two recipient checks and setup outcomes without saving passwords,
+mail bodies or credential links in the evidence report.
+
 ---
 
 ## 2. Scaling runbook

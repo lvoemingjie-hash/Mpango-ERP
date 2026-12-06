@@ -213,6 +213,8 @@ describe('DC-12R1-MVP-L1-J1-H2-A-R1: dual-entry self-join', () => {
     // R1: public calls carry an explicitly EMPTY Authorization.
     expect(headers['POST /wholesalers/lookup-code'][0]).toBe('');
     expect(headers['POST /retailers/register'][0]).toBe('');
+    expect(await screen.findByText(/if you still need to set a password/i)).toBeVisible();
+    expect(screen.queryByText(/we have sent you an email/i)).not.toBeInTheDocument();
   });
 
   it('T3: unknown supplier code -> neutral miss, zero register POSTs', async () => {

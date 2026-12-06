@@ -19,6 +19,10 @@ const owner={id:'owner',email:'owner@example.com',full_name:'Owner',tenant_id:'t
 const originalAdapter=api.defaults.adapter;
 afterEach(()=>{api.defaults.adapter=originalAdapter;});
 
+function refusal(status: number, data: unknown) {
+  return Object.assign(new AxiosError('Request refused'), {response:{status,data}});
+}
+
 beforeEach(()=>{
   vi.clearAllMocks();
   mocks.list.mockResolvedValue({items:[member],owner_id:'owner',authz_revision:1});
@@ -36,7 +40,10 @@ describe('M1 employee management',()=>{
     await userEvent.type(screen.getByLabelText('Your current Owner password'),'synthetic-owner-proof');
     await userEvent.click(screen.getByRole('button',{name:'Confirm email invitation'}));
     await waitFor(()=>expect(mocks.invite).toHaveBeenCalledWith(member,'synthetic-owner-proof'));
-    expect(await screen.findByRole('status')).toHaveTextContent('No credential link is available');
+    const feedback=await screen.findByRole('status');
+    expect(feedback).toHaveTextContent('Invitation request accepted');
+    expect(feedback).toHaveTextContent('Inbox delivery is not confirmed');
+    expect(feedback).toHaveTextContent('No credential link is available');
   });
   it('creates with a persistent key and no employee password field',async()=>{
     render(<MemoryRouter><StaffPage/></MemoryRouter>);
@@ -47,6 +54,41 @@ describe('M1 employee management',()=>{
     expect(mocks.create.mock.calls[0][0]).toEqual({email:'new@example.com',full_name:'New worker',template_key:'sales',adopt_existing:false});
     expect(mocks.create.mock.calls[0][1]).toMatch(/^[0-9a-f-]{36}$/);
     expect(screen.queryByLabelText('Employee password')).not.toBeInTheDocument();
+  });
+  it('explains a rejected .test employee address and keeps it editable',async()=>{
+    mocks.create.mockRejectedValueOnce(refusal(422,{
+      code:'VALIDATION_ERROR',details:{validation_errors:[{loc:['body','email'],msg:'private backend text'}]},
+    }));
+    render(<MemoryRouter><StaffPage/></MemoryRouter>);
+    await userEvent.type(screen.getByLabelText('Full name'),'New worker');
+    const email=screen.getByLabelText('Employee email');
+    await userEvent.type(email,'new@example.test');
+    await userEvent.click(screen.getByRole('button',{name:'Create pending employee'}));
+    const feedback=await screen.findByRole('status');
+    expect(feedback).toHaveTextContent('.test domains are reserved');
+    expect(feedback).toHaveTextContent('can receive email');
+    expect(feedback).not.toHaveTextContent(/permission|private backend text/i);
+    expect(email).toHaveValue('new@example.test');
+  });
+  it('reports a real Owner permission refusal even with a .test address',async()=>{
+    mocks.create.mockRejectedValueOnce(refusal(403,{code:'OWNER_REQUIRED'}));
+    render(<MemoryRouter><StaffPage/></MemoryRouter>);
+    await userEvent.type(screen.getByLabelText('Full name'),'New worker');
+    await userEvent.type(screen.getByLabelText('Employee email'),'new@example.test');
+    await userEvent.click(screen.getByRole('button',{name:'Create pending employee'}));
+    const feedback=await screen.findByRole('status');
+    expect(feedback).toHaveTextContent('Access denied');
+    expect(feedback).not.toHaveTextContent('.test');
+  });
+  it('does not claim an invitation was accepted when the request fails',async()=>{
+    mocks.invite.mockRejectedValueOnce(refusal(500,{code:'INTERNAL_SERVER_ERROR'}));
+    render(<MemoryRouter><StaffPage/></MemoryRouter>);
+    await userEvent.click(await screen.findByRole('button',{name:'Send invitation'}));
+    await userEvent.type(screen.getByLabelText('Your current Owner password'),'synthetic-owner-proof');
+    await userEvent.click(screen.getByRole('button',{name:'Confirm email invitation'}));
+    const feedback=await screen.findByRole('status');
+    expect(feedback).toHaveTextContent('Invitation could not be confirmed');
+    expect(feedback).not.toHaveTextContent(/request accepted|invitation sent/i);
   });
   it('requires actual Owner proof, not admin aliases, in the route',async()=>{
     useAuthStore.setState({user:{...owner,is_owner:false}});

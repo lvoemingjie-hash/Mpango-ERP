@@ -694,7 +694,8 @@ describe('DC-12R1-MVP-L1-J1-H2-A: public /invite landing page', () => {
     // Step 3: setup-credential guidance (the real emailed flow's next step).
     const guidance = await screen.findByText(/registration complete/i);
     expect(guidance).toBeVisible();
-    expect(document.body.textContent ?? '').toMatch(/set your password/i);
+    expect(screen.getByText(/if you still need to set a password, check your email for a setup link/i)).toBeVisible();
+    expect(screen.queryByText(/we have sent you an email/i)).not.toBeInTheDocument();
 
     // Step 4: portal handoff is the VERIFIED login URL on the real router.
     const loginLink = screen.getByRole('link', { name: /go to supplier portal sign in/i });

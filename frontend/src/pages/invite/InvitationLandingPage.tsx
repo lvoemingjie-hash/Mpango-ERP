@@ -355,12 +355,11 @@ function RegisteredGuidance({ portalCode }: { portalCode: string }) {
     <div className="space-y-4 text-center">
       <h2 className="text-lg font-semibold text-gray-900">Registration complete</h2>
       <p className="text-sm text-gray-600">
-        We have sent you an email with a link to set your password. Open that
-        link to activate your account.
+        If you still need to set a password, check your email for a setup link.
+        If the link does not arrive, contact your supplier.
       </p>
       <p className="text-sm text-gray-600">
-        After setting your password, sign in to your supplier&apos;s portal
-        below.
+        Once you have a password, sign in to your supplier&apos;s portal below.
       </p>
       {/* R1: verified portal handoff — w is the validated wholesaler_code
           from the lookup response, never a raw user-controlled value. */}

@@ -7,6 +7,38 @@ import type { StaffMember, StaffTemplateKey } from '@/types/staff';
 const field='w-full rounded-lg border border-gray-300 px-3 py-2 text-base';
 const button='rounded-lg bg-primary-600 px-4 py-3 font-medium text-white disabled:opacity-50';
 
+type StaffAction = { kind: 'create'; email: string } | { kind: 'invite' };
+type StaffErrorBody = { code?: string; details?: { validation_errors?: { loc?: unknown }[] } };
+
+function staffActionFailure(error: unknown, action?: StaffAction): string {
+  const response = error instanceof AxiosError ? error.response : undefined;
+  const body: StaffErrorBody | undefined = response?.data;
+  if (response?.status === 403) {
+    return body?.code === 'OWNER_REAUTHENTICATION_REQUIRED'
+      ? 'Access denied. Your current Owner password was not accepted. Enter it again to request an invitation.'
+      : 'Access denied. You do not have permission to manage employees.';
+  }
+  if (action?.kind === 'create' && response?.status === 422 && body?.code === 'VALIDATION_ERROR') {
+    const issues = body.details?.validation_errors;
+    const emailRejected = Array.isArray(issues) && issues.some((issue) => {
+      const loc = issue?.loc;
+      return Array.isArray(loc) && loc.length === 2 && loc[0] === 'body' && loc[1] === 'email';
+    });
+    if (emailRejected) {
+      return /\.test$/i.test(action.email.trim())
+        ? '.test domains are reserved. Enter an employee email address that can receive email, then try again.'
+        : 'The employee email address is invalid. Check it and enter an address that can receive email.';
+    }
+  }
+  if (body?.code === 'STALE_STAFF_VERSION') {
+    return 'The employee record changed. Reload it before trying again.';
+  }
+  if (action?.kind === 'invite') {
+    return 'Invitation could not be confirmed. Check the employee record before trying again.';
+  }
+  return 'Action not completed. Check the employee details before trying again.';
+}
+
 export function StaffPage() {
   const [members,setMembers]=useState<StaffMember[]>([]);
   const [email,setEmail]=useState('');
@@ -21,9 +53,14 @@ export function StaffPage() {
   const key=useRef(crypto.randomUUID());
   async function load(){ setMembers((await staffService.list()).items); }
   useEffect(()=>{let active=true; void staffService.list().then(data=>{if(active)setMembers(data.items);}).catch(()=>{if(active)setMessage('Unable to load employees. Refresh your session.');});return()=>{active=false;};},[]);
-  async function act(action:()=>Promise<unknown>,success:string){
+  async function act(action:()=>Promise<unknown>,success:string,context?:StaffAction){
     setBusy(true);setMessage('');
-    try{await action();await load();setMessage(success);}catch{setMessage('Action not completed. Reload current permissions and versions before retrying.');}
+    try {
+      await action();
+      setMessage(success);
+      try { await load(); }
+      catch { setMessage(`${success} Reload the page to see the current employee list.`); }
+    } catch (error) { setMessage(staffActionFailure(error,context)); }
     finally{setBusy(false);setPassword('');}
   }
   async function requestRecovery(member:StaffMember){
@@ -54,7 +91,7 @@ export function StaffPage() {
     <form className="space-y-4 rounded-xl border border-gray-200 bg-white p-4" onSubmit={e=>{e.preventDefault();void act(async()=>{
       await staffService.create({email,full_name:name,template_key:job,adopt_existing:adopt},key.current);
       key.current=crypto.randomUUID();setEmail('');setName('');setAdopt(false);
-    },'Employee created as pending. Send an invitation to their own email below.');}}>
+    },'Employee created as pending. Send an invitation to their own email below.',{kind:'create',email});}}>
       <h2 className="text-lg font-semibold">Add employee</h2>
       <label className="block">Full name<input required maxLength={255} className={field} value={name} onChange={e=>setName(e.target.value)}/></label>
       <label className="block">Employee email<input required type="email" autoComplete="off" className={field} value={email} onChange={e=>setEmail(e.target.value)}/></label>
@@ -75,7 +112,7 @@ export function StaffPage() {
           <button disabled={busy} className="rounded-lg border px-4 py-3" onClick={()=>void act(()=>staffService.edit(member,{is_active:member.employment_state==='disabled'}),member.employment_state==='disabled'?'Employment restored. A fresh invitation and employee proof are still required.':'Employment disabled. Unused invitations revoked.')}>
             {member.employment_state==='disabled'?'Restore employment':'Disable employment'}</button>
         </div>
-        {invite?.id===member.id&&<form className="space-y-3 border-t pt-3" onSubmit={e=>{e.preventDefault();void act(async()=>{await staffService.invite(member,password);setInvite(null);},'Invitation sent to the employee email. No credential link is available to you.');}}>
+        {invite?.id===member.id&&<form className="space-y-3 border-t pt-3" onSubmit={e=>{e.preventDefault();void act(async()=>{await staffService.invite(member,password);setInvite(null);},'Invitation request accepted. The employee must use the link from their own mailbox. Inbox delivery is not confirmed. No credential link is available to you.',{kind:'invite'});}}>
           <label className="block">Your current Owner password<input required type="password" autoComplete="current-password" className={field} value={password} onChange={e=>setPassword(e.target.value)}/></label>
           <button className={button} disabled={busy}>Confirm email invitation</button>
           <button type="button" className="ml-3 underline" onClick={()=>{setInvite(null);setPassword('');}}>Cancel</button>

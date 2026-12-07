@@ -48,7 +48,7 @@ jobs:
             job-timeout-minutes: 50
             pytest-timeout: 40m
             expected-files: "100"
-            expected-nodes: "1741"
+            expected-nodes: "1743"
           - shard: runtime-b
             job-timeout-minutes: 25
             pytest-timeout: 18m
@@ -63,7 +63,7 @@ jobs:
             job-timeout-minutes: 30
             pytest-timeout: 25m
             expected-files: "22"
-            expected-nodes: "410"
+            expected-nodes: "412"
           - shard: task-managed-pg
             job-timeout-minutes: 20
             pytest-timeout: 13m

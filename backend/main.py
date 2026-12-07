@@ -128,6 +128,11 @@ async def lifespan(app: FastAPI):
     primary_error = None
     try:
         await _job_queue.start()
+        # A database snapshot (even with copied volumes) is not proof of
+        # continuity. Only the live, successfully admitted lifespan can mint
+        # eligibility, and a restart never re-attests an old catalog record.
+        from uuid import uuid4
+        app.state.opening_stock_epoch = uuid4()
         logger.info("Job queue started")
 
         # S7-4-T3: Register DbAssetResolver for dynamic tenant asset resolution
@@ -143,6 +148,7 @@ async def lifespan(app: FastAPI):
         primary_error = error
         raise
     finally:
+        app.state.opening_stock_epoch = None
         logger.info("Mpango ERP Backend shutting down")
         try:
             await graceful_shutdown()

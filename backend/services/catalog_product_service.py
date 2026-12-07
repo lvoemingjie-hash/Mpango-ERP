@@ -67,7 +67,8 @@ class CatalogProductService:
         return product
 
     async def create_product(
-        self, db: AsyncSession, *, request: CatalogProductCreate, actor_id: str | None
+        self, db: AsyncSession, *, request: CatalogProductCreate, actor_id: str | None,
+        opening_epoch: uuid.UUID | None = None,
     ) -> CatalogProduct:
         await self._assert_codes_available(db, [unit.sku_code for unit in request.sellable_units])
         product = CatalogProduct(
@@ -99,7 +100,11 @@ class CatalogProductService:
         # never a 500.
         await flush_skus_or_409(db, sku_code=request.sellable_units[0].sku_code)
         for unit in created_units:
-            await self._inventory_repo.ensure_stock_row(db, sku_id=unit.id)
+            if opening_epoch is None:
+                await self._inventory_repo.ensure_stock_row(db, sku_id=unit.id)
+            else:
+                from services.opening_stock_service import initialize_catalog_birth
+                await initialize_catalog_birth(db, unit.id, opening_epoch)
         return await self._reload_product_graph(db, product_id=product.id)
 
     async def list_products(
@@ -181,6 +186,7 @@ class CatalogProductService:
         product_id: str,
         request: SellableUnitCreate,
         actor_id: str | None,
+        opening_epoch: uuid.UUID | None = None,
     ) -> CatalogProduct:
         product = await self.get_product(db, product_id=product_id)
         await self._assert_codes_available(db, [request.sku_code])
@@ -199,7 +205,11 @@ class CatalogProductService:
         # R1: concurrent duplicate-code race surfaces here — mapped to
         # SKU_EXISTS/409 by the named-constraint guard (never a 500).
         await flush_skus_or_409(db, sku_code=request.sku_code)
-        await self._inventory_repo.ensure_stock_row(db, sku_id=unit.id)
+        if opening_epoch is None:
+            await self._inventory_repo.ensure_stock_row(db, sku_id=unit.id)
+        else:
+            from services.opening_stock_service import initialize_catalog_birth
+            await initialize_catalog_birth(db, unit.id, opening_epoch)
         return await self._reload_product_graph(db, product_id=product.id)
 
     async def update_sellable_unit(

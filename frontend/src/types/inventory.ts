@@ -26,3 +26,19 @@ export interface AdjustmentInput {
   sellable_unit_id: string; quantity_delta: string; reason_kind: string; reason: string;
   expected_stock_revision: number; expected_policy_version: number;
 }
+
+export type OpeningStockPreview = Omit<AdjustmentSnapshot, 'quantity_reserved'> & {
+  quantity: string; quantity_after: string; authz_revision: number;
+};
+
+export interface OpeningStockPosting {
+  quantity: string; reason: string;
+  expected_stock_revision: number; expected_policy_version: number; expected_authz_revision: number;
+}
+
+export interface OpeningStockReceipt {
+  sku_id: string; sku_code: string; unit: string; movement_id: string; actor_id: string;
+  quantity: string; quantity_before: string; quantity_after: string;
+  quantity_reserved: string; quantity_available: string; reason: string; recorded_at: string;
+  independently_reviewed: false; replayed: boolean;
+}

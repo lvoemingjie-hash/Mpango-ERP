@@ -3323,7 +3323,8 @@ async def bootstrap(tenant_schema: str, database_url: str) -> None:
 
         # C5 deployment-order gate (Order stream): refuse BEFORE creating ANY
         # tenant object.
-        await _require_alembic_revision(db, "046_staff_credential_recovery")
+        from core.opening_stock_ddl import OPENING_STOCK_DDL, OPENING_STOCK_REVISION, opening_stock_catalog_present
+        await _require_alembic_revision(db, OPENING_STOCK_REVISION)
         await _assert_staff_recovery_contract(db)
 
         await db.execute(text(f'CREATE SCHEMA IF NOT EXISTS "{ts}"'))
@@ -3717,6 +3718,12 @@ async def bootstrap(tenant_schema: str, database_url: str) -> None:
         await _reconcile_staff_authority(db, ts)
         await _reconcile_stock_approval(db, ts)
         await _reconcile_credential_epoch(db, ts)
+        if not await db.scalar(text('SELECT to_regclass(:name) IS NOT NULL'),
+                               {'name': f'"{ts}".opening_stock_records'}):
+            for statement in OPENING_STOCK_DDL:
+                await db.execute(text(statement.format(q=f'"{ts}"')))
+        if not await opening_stock_catalog_present(db, ts):
+            raise RuntimeError('OPENING_STOCK_CATALOG_UNVERIFIED')
 
         await db.commit()
 

@@ -6,7 +6,7 @@ from datetime import datetime
 from math import ceil
 from typing import Optional
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, Query, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.dependencies import get_tenant_db_session
@@ -86,10 +86,12 @@ async def list_catalog_products(
 @router.post("", response_model=DataResponse[CatalogProductRead], status_code=status.HTTP_201_CREATED)
 async def create_catalog_product(
     request: CatalogProductCreate,
+    http_request: Request,
     token: TokenPayload = Depends(RequirePermission("skus:create")),
     db: AsyncSession = Depends(get_tenant_db_session),
 ):
-    product = await CatalogProductService().create_product(db, request=request, actor_id=token.user_id)
+    product = await CatalogProductService().create_product(db, request=request, actor_id=token.user_id,
+        opening_epoch=getattr(http_request.app.state, 'opening_stock_epoch', None))
     return DataResponse(success=True, data=_to_read(product), timestamp=datetime.utcnow())
 
 
@@ -120,11 +122,13 @@ async def update_catalog_product(
 async def add_sellable_unit(
     product_id: str,
     request: SellableUnitCreate,
+    http_request: Request,
     token: TokenPayload = Depends(RequirePermission("skus:create")),
     db: AsyncSession = Depends(get_tenant_db_session),
 ):
     product = await CatalogProductService().add_sellable_unit(
-        db, product_id=product_id, request=request, actor_id=token.user_id
+        db, product_id=product_id, request=request, actor_id=token.user_id,
+        opening_epoch=getattr(http_request.app.state, 'opening_stock_epoch', None),
     )
     return DataResponse(success=True, data=_to_read(product), timestamp=datetime.utcnow())
 

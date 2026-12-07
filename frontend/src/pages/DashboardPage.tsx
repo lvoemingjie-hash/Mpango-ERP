@@ -118,6 +118,7 @@ export function DashboardPage() {
       <section aria-label="Your work shortcuts" className="my-5">
         {navigation.requestStock && <p className="mb-2 text-sm text-gray-600">Start an inbound stock request here. Stock updates after approval.</p>}
         <div className="flex flex-wrap gap-3 text-sm text-primary-700">
+          {user?.is_owner === true && canReadStock && <Link to="/inventory/opening-stock" className="font-semibold underline">Record first opening stock</Link>}
           {navigation.requestStock && <Link to={stockRequestForm} className="font-semibold underline">Request stock adjustment</Link>}
           {navigation.stockRequests && <Link to={stockRequestList} className="underline">View stock requests</Link>}
           {navigation.reviewStock && <Link to={stockRequestList} className="underline">Review stock requests</Link>}

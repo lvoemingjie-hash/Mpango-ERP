@@ -21,6 +21,7 @@ import { CreateOrderPage as WholesalerCreateOrderPage } from '@/pages/orders/Cre
 import { InventoryPage } from '@/pages/inventory/InventoryPage';
 import { InventoryLogPage } from '@/pages/inventory/InventoryLogPage';
 import { StockAdjustmentPage } from '@/pages/inventory/StockAdjustmentPage';
+import { OpeningStockPage } from '@/pages/inventory/OpeningStockPage';
 import { StockApprovalSettingsPage } from '@/pages/inventory/StockApprovalSettingsPage';
 import { SKUListPage } from '@/pages/skus/SKUListPage';
 import { DataIntakePage } from '@/pages/skus/DataIntakePage';
@@ -162,6 +163,7 @@ const router = createBrowserRouter([
               { path: '/inventory/logs', element: <InventoryLogPage /> },
               {path:'/inventory/adjustments',element:<StockAdjustmentPage/>},
               {element:<OwnerRoute/>,children:[
+                {path:'/inventory/opening-stock',element:<OpeningStockPage/>},
                 {path:'/users',element:<StaffPage/>},
                 {path:'/users/roles',element:<StaffRolesPage/>},
                 {path:'/settings/stock-approval',element:<StockApprovalSettingsPage/>},

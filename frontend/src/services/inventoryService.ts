@@ -1,6 +1,7 @@
 import { api } from '@/services/api';
 import type { ApiResponse, PaginatedData } from '@/types/api';
 import type { StockView, AdjustmentPolicy, AdjustmentSnapshot, StockAdjustment, AdjustmentInput } from '@/types/inventory';
+import type { OpeningStockPreview, OpeningStockPosting, OpeningStockReceipt } from '@/types/inventory';
 
 export interface MovementLogEntry {
   id: string;
@@ -42,6 +43,11 @@ export interface InventoryAdjustResponse {
 }
 
 export const inventoryService = {
+  previewOpening: async (skuId: string, quantity: string) =>
+    (await api.get<ApiResponse<OpeningStockPreview>>(`/inventory/opening-stock/${skuId}`, { params: { quantity } })).data.data,
+  postOpening: async (skuId: string, body: OpeningStockPosting, key: string) =>
+    (await api.post<ApiResponse<OpeningStockReceipt>>(`/inventory/opening-stock/${skuId}`, body,
+      { headers: { 'Idempotency-Key': key } })).data.data,
   getAdjustmentPolicy: async () => (await api.get<{data:AdjustmentPolicy}>('/inventory/adjustment-policy')).data.data,
   saveAdjustmentPolicy: async (body: {approver_ids:string[];owner_direct_enabled:boolean;expected_policy_version:number}) =>
     (await api.put<{data:AdjustmentPolicy}>('/inventory/adjustment-policy',body)).data.data,

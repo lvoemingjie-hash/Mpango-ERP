@@ -1016,7 +1016,7 @@ class Provisioner:
                 _record('staff_audit_append_only_privileges', bool(
                     audit and audit['owner'] == self.migrate_role and audit['can_read']
                     and audit['can_append'] and not audit['can_rewrite']), **dict(audit or {}))
-            if await migrate.fetchval("SELECT EXISTS(SELECT 1 FROM public.alembic_version WHERE version_num IN ('044_inventory_adjustment_approval','045_owner_staff_recovery','046_staff_credential_recovery'))"):
+            if await migrate.fetchval("SELECT EXISTS(SELECT 1 FROM public.alembic_version WHERE version_num IN ('044_inventory_adjustment_approval','045_owner_staff_recovery','046_staff_credential_recovery','047_owner_opening_stock'))"):
                 # Tenant objects are app-owned under the existing tenant DDL
                 # contract: no public-schema or role capability is added.
                 schemas = await migrate.fetch("SELECT nspname FROM pg_namespace WHERE nspname ~ '^t_[0-9a-f]{32}$'")
@@ -1036,7 +1036,7 @@ class Provisioner:
                         "JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=$1 AND NOT t.tgisinternal "
                         "AND t.tgenabled='O' AND t.tgname IN ('stock_revision_monotonic','adjustment_request_immutable','manual_movement_immutable')", name)
                     _record('stock_approval_guards_'+name, guards==3, schema=name, guards=guards)
-            if await migrate.fetchval("SELECT EXISTS(SELECT 1 FROM public.alembic_version WHERE version_num IN ('045_owner_staff_recovery','046_staff_credential_recovery'))"):
+            if await migrate.fetchval("SELECT EXISTS(SELECT 1 FROM public.alembic_version WHERE version_num IN ('045_owner_staff_recovery','046_staff_credential_recovery','047_owner_opening_stock'))"):
                 # Reuse the independent read-only catalog verifier, not a
                 # second weaker guard. All existing 044 checks above remain.
                 from scripts.bootstrap_tenant_schema import _assert_credential_epoch_catalog
@@ -1057,7 +1057,7 @@ class Provisioner:
                         for name in names:
                             await _assert_credential_epoch_catalog(connection, name)
                             _record('credential_epoch_guard_'+name, True, schema=name)
-                        if await migrate.fetchval("SELECT EXISTS(SELECT 1 FROM public.alembic_version WHERE version_num='046_staff_credential_recovery')"):
+                        if await migrate.fetchval("SELECT EXISTS(SELECT 1 FROM public.alembic_version WHERE version_num IN ('046_staff_credential_recovery','047_owner_opening_stock'))"):
                             from scripts.bootstrap_tenant_schema import _assert_staff_recovery_contract
                             await _assert_staff_recovery_contract(connection)
                             _record('staff_recovery_public_contract', True)

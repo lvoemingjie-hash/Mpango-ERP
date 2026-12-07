@@ -98,7 +98,9 @@ export function InventoryLogPage() {
                       {log.sku_code || '—'}
                     </td>
                     <td className="whitespace-nowrap px-6 py-4 text-sm">
-                      <span className="capitalize text-gray-600">{log.movement_type}</span>
+                      {log.movement_type === 'opening_stock' ? <span className="text-gray-600">
+                        Owner opening stock <span className="block text-xs">No independent review</span>
+                      </span> : <span className="capitalize text-gray-600">{log.movement_type}</span>}
                     </td>
                     <td className={`whitespace-nowrap px-6 py-4 text-sm font-bold text-right ${getMovementColor(log.movement_type, log.quantity)}`}>
                       {log.quantity > 0 ? '+' : ''}{log.quantity}

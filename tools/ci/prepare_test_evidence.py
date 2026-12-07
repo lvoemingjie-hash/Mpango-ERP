@@ -840,7 +840,8 @@ REUSE_3356_APPROVED_REF = "3356d9514e350896888e2f3260b23a1817343c59"
 REUSE_E886_APPROVED_REF = "e886610f7d4f5d0e03c29217942544e059fc5774"
 REUSE_63D6_APPROVED_REF = "63d6ebf46ecae99e546b26e0541bf48a6c855bf4"
 REUSE_CC669_APPROVED_REF = "cc669c480326514501f4b7bbd03c91b73bebea0b"
-REUSE_LIVE_APPROVED_REF = "ddd5f1b2c8936b44d9d3fa2618d22198dd2ca453"
+REUSE_DDD5_APPROVED_REF = "ddd5f1b2c8936b44d9d3fa2618d22198dd2ca453"
+REUSE_LIVE_APPROVED_REF = "b4820cb7acccf3ee1f3f8c3324598022859dcbc5"
 REUSE_5033_APPROVED_REF = "5033e2cd039af3b989418ae0a57133a6355ca42c"
 REUSE_PREVIOUS_APPROVED_REF = "3a26b6d6baa2b73ecc044c3ffd30f4bb9f670a37"
 # Versioned fixed expectation travels with this tool, not an unavailable side commit.
@@ -3335,7 +3336,7 @@ def _reuse_expected_metadata(repo):
     ]
     expected["previous_cc669_source_binding"] = dict(expected["current_source_intake"])
     authority = "CTO-AUTH-MVP-DDD5-FIVE-LEG-SOURCE-ALIGN-LOCAL-ZCODEL-R1-20261122"
-    fixed = REUSE_LIVE_APPROVED_REF
+    fixed = REUSE_DDD5_APPROVED_REF
     expected.update(record="CURRENT_DDD5_FIVE_LEG_SOURCE_ALIGNMENT_V1", authorization=authority,
                     intake_version=20, product_anchor=fixed,
                     intake_status="RECOLLECTED_AT_DDD5F1B2__21_NODES_MOVED_RUNTIME_B_TO_TOPOLOGY")
@@ -3364,6 +3365,41 @@ def _reuse_expected_metadata(repo):
         "The fixed ddd5f1b2 commit supplies reviewed backend/frontend bytes: test_queue_planned_reboot.py moved from runtime-b to topology, moving 21 nodeids between legs; the other three legs are unchanged; total remains 4763.",
         "The five-leg frozen expectations are measured at ddd5f1b2 as 1741/1687/819/410/106 nodes (total 4763) with runtime-a, invariants-jwt and task-managed-pg nodeid lists identical name-by-name in order.",
         "No hosted CI, backend full-body run, independent acceptance or release is claimed by this alignment.",
+    ]
+    expected["previous_ddd5f1b2_alignment"] = json.loads(json.dumps({
+        key: expected[key] for key in (
+            "record", "authorization", "intake_status", "intake_version", "product_anchor",
+            "current_source_intake", "selection_binding", "ordinary_canonical_status",
+            "fixed_source_alignment", "fixed_live_source", "current_ci_alignment",
+            "current_collection_binding", "explicit_non_claims",
+        )
+    }))
+    authority = "CTO-AUTH-MVP-B482-FIVE-LEG-SOURCE-ALIGN-LOCAL-R1-20261207"
+    fixed = REUSE_LIVE_APPROVED_REF
+    expected.update(record="CURRENT_B482_FIVE_LEG_SOURCE_ALIGNMENT_V1", authorization=authority,
+                    intake_version=21, product_anchor=fixed,
+                    intake_status="DECEMBER_CHAIN_ON_352AA828__TREE_D738816A_VERIFIED__COLLECTION_NOT_RECORDED")
+    expected["fixed_source_alignment"].update(
+        whole_backend_frontend_comparison_source=fixed, live_comparison_authority=authority)
+    expected["fixed_live_source"].update(
+        source_ref=fixed, backend_tree=live_oid(":backend"), frontend_tree=live_oid(":frontend"),
+        current_native_collect="B4820CB7__DECEMBER_FIXES_VERIFIED_AS_352AA828_DESCENDANT__NO_NEW_COLLECTION_CLAIMED")
+    expected["current_source_intake"] = dict(expected["fixed_live_source"],
+        authorization=authority, source_tree=live_oid("^{tree}"), source_parent=live_oid("^"),
+        source_contract_commit=fixed, independent_v3_this_intake="NOT_RUN")
+    expected["selection_binding"].update(authority=authority, source_ref=fixed)
+    expected["current_collection_binding"].update(
+        source_ref=fixed, node_counts=CURRENT_COLLECTION_COUNTS,
+        canonical_sha256=CANONICAL_NODEID_SHA256, ordered_nodeid_sha256=CURRENT_ORDERED_NODEID_SHA256)
+    expected["current_ci_alignment"].update(
+        authority=authority, fixed_source=fixed, previous_live_source=REUSE_DDD5_APPROVED_REF,
+        source_ref=fixed, node_counts=CURRENT_COLLECTION_COUNTS,
+        file_counts=CURRENT_COLLECTION_FILE_COUNTS,
+        native_collection_source_ref=fixed)
+    expected["explicit_non_claims"] = [
+        "The fixed b4820cb7 commit supplies reviewed backend/frontend bytes: the December chain (15 commits ending in receipt/finance and staff-navigation fixes) verified as a direct descendant of hosted five-leg head 352aa828 with exact tree d738816a.",
+        "The five-leg frozen expectations remain the ddd5f1b2-era values pending a fresh CTO-approved collection; this alignment changes CI metadata only and claims no new collection or test execution.",
+        "No hosted CI, backend body run, independent acceptance or release is claimed.",
     ]
     return expected
 

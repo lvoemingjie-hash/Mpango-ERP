@@ -128,11 +128,8 @@ async def lifespan(app: FastAPI):
     primary_error = None
     try:
         await _job_queue.start()
-        # A database snapshot (even with copied volumes) is not proof of
-        # continuity. Only the live, successfully admitted lifespan can mint
-        # eligibility, and a restart never re-attests an old catalog record.
-        from uuid import uuid4
-        app.state.opening_stock_epoch = uuid4()
+        from services.opening_stock_continuity import admitted_opening_epoch
+        app.state.opening_stock_epoch = await admitted_opening_epoch(_job_queue)
         logger.info("Job queue started")
 
         # S7-4-T3: Register DbAssetResolver for dynamic tenant asset resolution

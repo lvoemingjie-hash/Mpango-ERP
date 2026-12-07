@@ -39,8 +39,13 @@ or adding packaging can establish evidence, using the newly inserted SKU and
 its newly inserted zero stock row in that transaction. Compatibility SKU creation,
 imports, demo data, unknown history and stock returned to zero do not qualify.
 
-Unconsumed evidence is deliberately valid only in the admitted runtime that
-created it. A restart, including one after supervised restore, does not re-attest
-old birth evidence. Committed receipts and recorded movements remain historical
-facts. Verify recovery through the existing
+Unconsumed evidence can survive a clean application restart on the same host,
+PostgreSQL cluster/database, and private queue state volume. The opening-stock
+witness (`.opening-stock-continuity.json` in `EXPORT_DIR`) binds the epoch to the
+queue generation that used it. Continuity requires the previous closed receipt
+already verified by the queue and a matching witness, database and storage.
+Prior builds without a witness, missing or unmatched evidence, or a supervised
+restore start a fresh epoch; do not transfer the witness when restoring. Later
+normal restarts on the restored target can carry only the target's own epoch.
+The journal and recorded receipts remain unchanged. Verify recovery through the existing
 [supervised restore runbook](ops_runbooks.md#53-supervised-restore-handoff-local-candidate).

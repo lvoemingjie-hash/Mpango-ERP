@@ -15,6 +15,7 @@ from dataclasses import dataclass
 
 import pytest
 import pytest_asyncio
+from fastapi import Request
 from sqlalchemy import text
 
 from core.permission_registry import (
@@ -793,7 +794,12 @@ class TestSidebarApiSmoke:
         def _fake_tenant_context(request):
             return tenant_ctx
 
-        def _session_override(request):
+        def _session_override(request: Request):
+            # Typed per the FastAPI override contract: since b1661bb4 the
+            # tenant-scoped endpoints (e.g. /dashboards/kpi/summary) pull
+            # Depends(get_tenant_db_session), so this override enters the
+            # route dependency graph and an untyped "request" would be read
+            # as a required query field ("query.request: Field required").
             return session
 
         def _token_override(request):

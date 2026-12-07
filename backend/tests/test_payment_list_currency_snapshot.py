@@ -67,6 +67,13 @@ class FakeTenantSession:
         sql = str(stmt)
         if sql.lstrip().upper().startswith("SELECT COUNT"):
             return _FakeResult(scalar=self.total)
+        if "payment_declarations" in sql:
+            # 29204f4c added the receipt batch read (pairs of payment_id and
+            # declaration_id). This fixture models no declarations, so the
+            # faithful answer is no pairs: every page row keeps
+            # receipt_declaration_id=None, exactly as with an empty
+            # payment_declarations table in a real tenant schema.
+            return _FakeResult(rows=[])
         return _FakeResult(rows=self.page_rows)
 
     async def commit(self):
@@ -133,8 +140,11 @@ async def test_list_wire_adds_only_currency_fields_and_preserves_contract(monkey
     # currency disclosure semantics: snapshot values, KNOWN / LEGACY statuses
     assert [i["currency"] for i in items] == ["KES", "UGX", None]
     assert [i["currency_status"] for i in items] == ["KNOWN", "KNOWN", "LEGACY_CURRENCY_UNVERIFIED"]
-    # wire contract: exactly the original fields plus the two new ones
-    assert set(items[0]) == BASE_FIELDS | {"currency", "currency_status"}
+    # wire contract: exactly the original fields plus the currency pair and,
+    # since 29204f4c, the receipt link (None here: this fixture models no
+    # confirmed declaration, so no "View receipt" link may appear)
+    assert set(items[0]) == BASE_FIELDS | {"currency", "currency_status", "receipt_declaration_id"}
+    assert all(i["receipt_declaration_id"] is None for i in items)
     # amount passes through the original serialization path untouched:
     # BASE and candidate both wire the Decimal as its exact string form
     # (empirically identical on both sides, incl. trailing "0")
@@ -153,10 +163,10 @@ async def test_list_sql_explicitly_bound_to_authenticated_tenant_schema(monkeypa
         resp = await client.get("/payments")
 
     assert resp.status_code == 200
-    assert len(session.executed) == 2  # count + page, nothing else
-    count_sql, page_sql = session.executed[0][0], session.executed[1][0]
-    for sql in (count_sql, page_sql):
-        # explicit same-tenant binding of the payments relation in both queries
+    assert len(session.executed) == 3  # count + page + receipt batch (29204f4c)
+    count_sql, page_sql, receipt_sql = (entry[0] for entry in session.executed)
+    for sql in (count_sql, page_sql, receipt_sql):
+        # explicit same-tenant binding of the payments relation in every query
         assert f'"{VALID_SCHEMA}".payments' in sql
         assert "search_path" not in sql.lower()
     # the currency authority is the order snapshot from the same schema
@@ -301,10 +311,18 @@ async def test_route_runs_through_real_service_and_repository_with_order_filter(
     assert [i["order_id"] for i in items] == [oid]
     assert items[0]["amount"] == "100.50"
     assert items[0]["currency"] == "KES" and items[0]["currency_status"] == "KNOWN"
-    # the order filter reached the real repository SQL (count + page)
-    assert len(session.executed) == 2
-    for _sql, params in session.executed:
+    # the order filter reached the real repository SQL (count + page); the
+    # receipt batch (29204f4c) is scoped to this order's completed payment
+    # and to the authenticated tenant instead
+    assert len(session.executed) == 3
+    for _sql, params in session.executed[:2]:
         assert params["order_id"] == uuid.UUID(oid)
+    receipt_sql, receipt_params = session.executed[2]
+    assert "payment_declarations" in receipt_sql
+    # the page row ids are forwarded verbatim (strings in the wire rows)
+    assert receipt_params["payment_ids"] == ["11111111-1111-4111-8111-111111111111"]
+    assert receipt_params["wholesaler_id"] == uuid.UUID(hex=VALID_SCHEMA[2:])
+    assert receipt_params["receipt_pattern"] == r"^RCT-[0-9]{8}-[0-9]{6}$"
 
 
 # ------------------------- R4R2 strict-schema controls -------------------------
@@ -351,6 +369,6 @@ async def test_canonical_binding_enters_existing_read_path(monkeypatch):
     items = resp.json()["data"]["items"]
     assert items[0]["currency"] == "KES" and items[0]["currency_status"] == "KNOWN"
     assert items[0]["amount"] == "100.50"
-    assert len(session.executed) == 2
+    assert len(session.executed) == 3  # count + page + receipt batch (29204f4c)
     for sql, _params in session.executed:
         assert f'"{VALID_SCHEMA}".payments' in sql

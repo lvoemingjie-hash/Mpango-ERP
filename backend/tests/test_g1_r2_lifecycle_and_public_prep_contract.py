@@ -152,7 +152,7 @@ def test_runtime_public_admission_is_read_only_and_bound(monkeypatch, case):
             monkeypatch.setattr(settings_module, "get_settings", lambda: SimpleNamespace(DATABASE_URL=child.app_url))
             with engine.begin() as db:
                 assert db.execute(text("SELECT version_num FROM public.alembic_version")).scalars().all() == [
-                    "046_staff_credential_recovery"
+                    "047_owner_opening_stock"
                 ]
                 db.execute(text("ALTER TABLE public.staff_stock_audit_events RENAME TO admission_hidden_audit_events"))
             exercise(child.app_url, "DC11D_CURRENT_PUBLIC_SUPPLY_REQUIRED")
@@ -228,7 +228,7 @@ def test_s1r5_catalog_dispatch_uses_owned_database_and_removes_it(monkeypatch):
                 cursor.execute("SELECT current_database(), current_user")
                 assert cursor.fetchone() == (target, source.user)
                 cursor.execute("SELECT version_num FROM public.alembic_version")
-                assert cursor.fetchall() == [("046_staff_credential_recovery",)]
+                assert cursor.fetchall() == [("047_owner_opening_stock",)]
         finally:
             connection.close()
         seen.append(target)
@@ -327,7 +327,7 @@ def test_p21_real_runtime_identity_and_closed_connections():
     before = json.loads((root / "authority-before.json").read_text())
     after = json.loads((root / "authority-after.json").read_text())
     assert before == after, "FR3_P21_AUTHORITY_CHANGED"
-    assert before["head"] == [["046_staff_credential_recovery"]], "FR3_P21_WRONG_HEAD"
+    assert before["head"] == [["047_owner_opening_stock"]], "FR3_P21_WRONG_HEAD"
     assert json.loads((root / "connection-close-proof.json").read_text())["remaining"] == [], "FR3_P21_CONNECTIONS_REMAIN"
 
 

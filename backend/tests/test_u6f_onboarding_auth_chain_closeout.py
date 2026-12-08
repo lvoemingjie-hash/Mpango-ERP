@@ -611,7 +611,7 @@ async def test_migration_schema_sanity_uses_current_single_head():
     alembic_cfg = Config(str(backend_dir / "alembic.ini"))
     alembic_cfg.set_main_option("script_location", str(backend_dir / "alembic"))
     script = ScriptDirectory.from_config(alembic_cfg)
-    head = "046_staff_credential_recovery"
+    head = "047_owner_opening_stock"
     assert script.get_heads() == [head]
     assert script.get_current_head() == head
     ancestors = {migration.revision for migration in script.iterate_revisions(head, "base")}

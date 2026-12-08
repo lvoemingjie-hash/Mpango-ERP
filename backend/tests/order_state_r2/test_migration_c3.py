@@ -562,7 +562,7 @@ def test_c5_catalog_parity_migration_vs_bootstrap():
             try:
                 with boot_engine.connect() as conn:
                     assert conn.execute(text("SELECT version_num FROM public.alembic_version")).scalars().all() == [
-                        "046_staff_credential_recovery"
+                        "047_owner_opening_stock"
                     ]
                 provision_env = {
                     "MPANGO_DB_ADMIN_URL": os.environ["TEST_ADMIN_DATABASE_URL"],

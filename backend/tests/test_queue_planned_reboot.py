@@ -461,7 +461,7 @@ def s2_dedicated_target(tmp_path):
         with probe.connect() as connection:
             head = connection.execute(text('SELECT version_num FROM public.alembic_version')).scalars().all()
         probe.dispose()
-        assert head == ['046_staff_credential_recovery'], ('S2_DEDICATED_HEAD', head)
+        assert head == ['047_owner_opening_stock'], ('S2_DEDICATED_HEAD', head)
         app_identity = _make_url(app_url)
         reporting_source = _make_url(os.environ['TEST_REPORTING_DATABASE_URL'])
         reporting_url = reporting_source.set(database=app_identity.database)

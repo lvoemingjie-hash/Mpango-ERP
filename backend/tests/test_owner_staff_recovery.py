@@ -250,7 +250,7 @@ class TestOwnerStaffRecovery:
         w,_,_=live_session_world
         async with w.engine.connect() as db:
             await _assert_staff_recovery_contract(db)
-            assert await db.scalar(text("SELECT version_num FROM public.alembic_version"))=='046_staff_credential_recovery'
+            assert await db.scalar(text("SELECT version_num FROM public.alembic_version"))=='047_owner_opening_stock'
             assert await db.scalar(text("SELECT has_table_privilege(current_user,'public.staff_credential_recovery_tokens','DELETE')")) is False
 
     async def test_inactive_copy_and_retailer_binding_are_not_reactivated(self,live_session_world):

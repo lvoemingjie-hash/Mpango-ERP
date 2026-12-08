@@ -851,7 +851,8 @@ REUSE_63D6_APPROVED_REF = "63d6ebf46ecae99e546b26e0541bf48a6c855bf4"
 REUSE_CC669_APPROVED_REF = "cc669c480326514501f4b7bbd03c91b73bebea0b"
 REUSE_DDD5_APPROVED_REF = "ddd5f1b2c8936b44d9d3fa2618d22198dd2ca453"
 REUSE_B482_APPROVED_REF = "b4820cb7acccf3ee1f3f8c3324598022859dcbc5"
-REUSE_LIVE_APPROVED_REF = "9e66de28ec4a69179d7d8e82fabe14143989bdcb"
+REUSE_9E66_APPROVED_REF = "9e66de28ec4a69179d7d8e82fabe14143989bdcb"
+REUSE_LIVE_APPROVED_REF = "220ae29284ae350540a944c89419c14170185687"
 REUSE_5033_APPROVED_REF = "5033e2cd039af3b989418ae0a57133a6355ca42c"
 REUSE_PREVIOUS_APPROVED_REF = "3a26b6d6baa2b73ecc044c3ffd30f4bb9f670a37"
 # Versioned fixed expectation travels with this tool, not an unavailable side commit.
@@ -3455,7 +3456,7 @@ def _reuse_expected_metadata(repo):
         )
     }))
     authority = "CTO-AUTH-MVP-9E66DE28-SOURCE-REBIND-R1-20261207"
-    fixed = REUSE_LIVE_APPROVED_REF
+    fixed = REUSE_9E66_APPROVED_REF
     expected.update(record="CURRENT_9E66DE28_SOURCE_REBIND_V1", authorization=authority,
                     intake_version=23, product_anchor=fixed,
                     intake_status="DRIFT_LIMITED_TO_TWO_REVIEWED_TEST_FILES__REBIND_AUTHORIZED")
@@ -3480,6 +3481,41 @@ def _reuse_expected_metadata(repo):
         "The rebind admits exactly the two reviewed backend test files of the five-red closeout (both modified, no additions or deletions); the refusal against b4820cb7 was REUSE_OBJECT_DRIFT alone.",
         "The five-leg frozen selection is unchanged: 1743/1687/819/412/106 nodes, 264 files, 4767 total; the 4767 figure remains the collected selection size, not a pass count.",
         "No business tests were rerun locally for this rebind; no hosted CI, independent acceptance or release is claimed.",
+    ]
+    expected["previous_9e66de28_rebind_alignment"] = json.loads(json.dumps({
+        key: expected[key] for key in (
+            "record", "authorization", "intake_status", "intake_version", "product_anchor",
+            "current_source_intake", "selection_binding", "ordinary_canonical_status",
+            "fixed_source_alignment", "fixed_live_source", "current_ci_alignment",
+            "current_collection_binding", "explicit_non_claims",
+        )
+    }))
+    authority = "CTO-AUTH-MVP-AF20074A-047-SUPPLY-AND-COLLECT-ZCODEW-R1-20261208"
+    fixed = REUSE_LIVE_APPROVED_REF
+    expected.update(record="CURRENT_AF20074A_047_SUPPLY_REBIND_V1", authorization=authority,
+                    intake_version=24, product_anchor=fixed,
+                    intake_status="DRIFT_LIMITED_TO_047_SUPPLY_AND_TEST_CONTRACT_CORRECTIONS__REBIND_AUTHORIZED")
+    expected["fixed_source_alignment"].update(
+        whole_backend_frontend_comparison_source=fixed, live_comparison_authority=authority)
+    expected["fixed_live_source"].update(
+        source_ref=fixed, backend_tree=live_oid(":backend"), frontend_tree=live_oid(":frontend"),
+        current_native_collect="NO_NEW_COLLECTION__FIVE_LEG_NATIVE_COLLECT_PENDING_ON_T_BYTES")
+    expected["current_source_intake"] = dict(expected["fixed_live_source"],
+        authorization=authority, source_tree=live_oid("^{tree}"), source_parent=live_oid("^"),
+        source_contract_commit=fixed, independent_v3_this_intake="NOT_RUN")
+    expected["selection_binding"].update(authority=authority, source_ref=fixed)
+    expected["current_collection_binding"].update(
+        source_ref=fixed, node_counts=CURRENT_COLLECTION_COUNTS,
+        canonical_sha256=CANONICAL_NODEID_SHA256, ordered_nodeid_sha256=CURRENT_ORDERED_NODEID_SHA256)
+    expected["current_ci_alignment"].update(
+        authority=authority, fixed_source=fixed, previous_live_source=REUSE_9E66_APPROVED_REF,
+        source_ref=fixed, node_counts=CURRENT_COLLECTION_COUNTS,
+        file_counts=CURRENT_COLLECTION_FILE_COUNTS,
+        native_collection_source_ref=fixed)
+    expected["explicit_non_claims"] = [
+        "The rebind admits exactly the authorized 047 supply and test-contract corrections (bootstrap_backend_test_db.sh plan/upgrade/head-assert + five current-head test expectations); T vs af20074a contains no product bytes.",
+        "The five-leg frozen selection remains the 4767 values pending native collection on T bytes; measured counts and digests are reported for CTO re-freeze adjudication and are not self-approved.",
+        "No hosted CI, backend body run, independent acceptance or release is claimed.",
     ]
     return expected
 

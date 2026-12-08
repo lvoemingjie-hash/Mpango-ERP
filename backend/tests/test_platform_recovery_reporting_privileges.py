@@ -22,7 +22,7 @@ from scripts.provision_runtime_db_roles import (
     platform_recovery_reporting_refusals,
 )
 from scripts.bootstrap_tenant_schema import bootstrap
-from scripts.runtime_readiness_gate import evaluate_contract
+from scripts.runtime_readiness_gate import REQUIRED_REVISION, evaluate_contract
 from tests.task_owned_pg_resources import _native, task_postgres
 
 pytestmark = pytest.mark.integration
@@ -85,9 +85,11 @@ async def world():
             DATABASE_URL=migrate_url, MPANGO_ENV='test', REPORTING_USER_PASSWORD=reporting_password,
             PYTHONPATH=str(Path(__file__).resolve().parents[1]), PYTHONDONTWRITEBYTECODE='1',
         )
+        # The bootstrap and the readiness gate below only admit the revision
+        # the product currently requires, so the prior state follows it.
         await asyncio.to_thread(
             _native, root, 'reporting-migration',
-            [sys.executable, '-B', '-m', 'alembic', 'upgrade', '046_staff_credential_recovery'],
+            [sys.executable, '-B', '-m', 'alembic', 'upgrade', REQUIRED_REVISION],
             env=migration_env, timeout=120,
         )
         # Check the real fresh legacy ACL before the first application of the

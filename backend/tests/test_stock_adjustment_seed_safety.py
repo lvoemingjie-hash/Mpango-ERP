@@ -16,6 +16,7 @@ async def test_actual_owned_fresh_demo_admission_then_occupied_rejection(tmp_pat
     from sqlalchemy.engine import make_url
     from sqlalchemy.ext.asyncio import create_async_engine
     from sqlalchemy.pool import NullPool
+    from scripts.runtime_readiness_gate import REQUIRED_REVISION
     from tests.mpango_invariants_r0_support import verify_task_database_ownership_sync
     verify_task_database_ownership_sync()
     admin=os.environ['MPANGO_INVARIANTS_R0_ADMIN_DATABASE_URL']
@@ -36,7 +37,9 @@ async def test_actual_owned_fresh_demo_admission_then_occupied_rejection(tmp_pat
         mu=migrate.set(database=database).render_as_string(hide_password=False)
         au=app.set(database=database).render_as_string(hide_password=False)
         env={**os.environ,'DATABASE_URL':mu,'MPANGO_DB_ADMIN_URL':admin,'MPANGO_DB_MIGRATE_URL':mu,'MPANGO_DB_APP_URL':au}
-        for label,argv in [('migrate',[sys.executable,'-B','-m','alembic','upgrade','046_staff_credential_recovery']),
+        # The seed admission below only admits the revision the product
+        # currently requires, so the prior state follows it.
+        for label,argv in [('migrate',[sys.executable,'-B','-m','alembic','upgrade',REQUIRED_REVISION]),
                            ('grants',[sys.executable,'-B','scripts/provision_runtime_db_roles.py','--apply-grants'])]:
             result=subprocess.run(argv,cwd=Path(__file__).resolve().parents[1],env=env,capture_output=True,timeout=90)
             for stream,data in [('stdout',result.stdout),('stderr',result.stderr)]:
@@ -47,10 +50,10 @@ async def test_actual_owned_fresh_demo_admission_then_occupied_rejection(tmp_pat
         try:
             with head_connection.cursor() as head_cursor:
                 head_cursor.execute('SELECT version_num FROM public.alembic_version')
-                assert head_cursor.fetchall()==[('046_staff_credential_recovery',)],'M2_SEED_ADMISSION_PREPARATION_HEAD'
+                assert head_cursor.fetchall()==[(REQUIRED_REVISION,)],'M2_SEED_ADMISSION_PREPARATION_HEAD'
         finally:
             head_connection.close()
-        record['prepared_head']='046_staff_credential_recovery';save()
+        record['prepared_head']=REQUIRED_REVISION;save()
         cid=os.environ['MPANGO_INVARIANTS_R0_PG_CONTAINER']
         info=json.loads(subprocess.check_output(['docker','inspect',cid]))[0]
         manifest=tmp_path/'fresh-demo-task.json'

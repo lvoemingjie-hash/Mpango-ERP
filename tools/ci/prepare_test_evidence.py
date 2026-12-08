@@ -170,36 +170,42 @@ REUSE_664_CURRENT_COLLECTION_FILE_COUNTS = {
     "task-managed-pg": 4,
 }
 
-# Current R3 values come from the affected native collections against T.
+# Current values: 047-era refreeze (CTO-AUTH-MVP-047-REFREEZE-HOSTED-TEST-ONLY-
+# ZCODEW-R1-20261208) measured natively on T bytes at af20074a+supply/test
+# corrections. runtime-a 101/1754, invariants-jwt 23/421 (two opening-stock
+# test files); runtime-b/topology/task-managed-pg carry the prior frozen
+# values verbatim.
 # CTO-AUTH-MVP-B482-FIVE-LEG-REFREEZE-4767-R1-20261207 admits the four December
 # regression nodes (a0fdf1a1/29204f4c runtime-a; b1661bb4 invariants-jwt KES/UGX)
 # measured by the local five-leg collect-only at the b4820cb7 successor.
 CANONICAL_NODEID_SHA256 = {
     **REUSE_664_CANONICAL_NODEID_SHA256,
-    "runtime-a": "99d74005304dfdbab8193658174833499df606b858aa189fba651424c9b47390",
-    "invariants-jwt": "40dd50438a174085ad3dad72f459fb5e1afff841c1fa488f1d50c55b7e16b23e",
+    "runtime-a": "198a52777c93b4e8c0ea6b52fc715a5659f4cf7050aed9c943c542dcfabb2947",
+    "invariants-jwt": "55d3813057ec792f7d6ffa596af4d39828f6363f5c39f92266bc02316909ea3c",
     "runtime-b": "76073ad40ab8306a0cb557b6cac06f3443220f3b65727d49a66468779eeb8e04",
     "topology": "552863f3ff7bf4a7df8b9a5a93c68db71bd2ef046da3c20b8f97d6acdbe87ad1",
     "task-managed-pg": "b43e814ee6b719238a4c8b1f1da8042d65054148e7243604c658ca60f6dae4b9",
 }
 CURRENT_COLLECTION_COUNTS = {
     **REUSE_664_CURRENT_COLLECTION_COUNTS,
-    "runtime-a": 1743,
-    "invariants-jwt": 412,
+    "runtime-a": 1754,
+    "invariants-jwt": 421,
     "runtime-b": 1687,
     "topology": 819,
     "task-managed-pg": 106,
 }
 CURRENT_ORDERED_NODEID_SHA256 = {
     **REUSE_664_CURRENT_ORDERED_NODEID_SHA256,
-    "runtime-a": "56189e38476addd484420a8d851df7d34a8f587cc3b5040d74c12ada64e8da93",
-    "invariants-jwt": "8cf883d307b56a47bab5949949c8e4ff9f8071054ea19be36a37775e53126b33",
+    "runtime-a": "ce753edf4eda46642db36d1319c91ac2446391e46558fe797844b7901a28241b",
+    "invariants-jwt": "318c00158ce0cd17366fee4a98a2243eefdcee0e5689b9af46fa8174ecae9e99",
     "runtime-b": "f07b4df50845ab45a58abd9a36ec73e2952f574d6ff08e5454b9a00794ba165d",
     "topology": "9cba74eb8dcf5f1d355d06d5265e3511a9c63fb441c832070fbfa6d5fadcdcc2",
     "task-managed-pg": "3f7244255446496481a7ddea70b02be394ee52ccf2372dc15a1e992440a14c3c",
 }
 CURRENT_COLLECTION_FILE_COUNTS = {
     **REUSE_664_CURRENT_COLLECTION_FILE_COUNTS,
+    "runtime-a": 101,
+    "invariants-jwt": 23,
     "runtime-b": 96,
     "topology": 40,
     "task-managed-pg": 6,
@@ -3516,6 +3522,41 @@ def _reuse_expected_metadata(repo):
         "The rebind admits exactly the authorized 047 supply and test-contract corrections (bootstrap_backend_test_db.sh plan/upgrade/head-assert + five current-head test expectations); T vs af20074a contains no product bytes.",
         "The five-leg frozen selection remains the 4767 values pending native collection on T bytes; measured counts and digests are reported for CTO re-freeze adjudication and are not self-approved.",
         "No hosted CI, backend body run, independent acceptance or release is claimed.",
+    ]
+    expected["previous_af20074a_rebind_alignment"] = json.loads(json.dumps({
+        key: expected[key] for key in (
+            "record", "authorization", "intake_status", "intake_version", "product_anchor",
+            "current_source_intake", "selection_binding", "ordinary_canonical_status",
+            "fixed_source_alignment", "fixed_live_source", "current_ci_alignment",
+            "current_collection_binding", "explicit_non_claims",
+        )
+    }))
+    authority = "CTO-AUTH-MVP-047-REFREEZE-HOSTED-TEST-ONLY-ZCODEW-R1-20261208"
+    fixed = REUSE_LIVE_APPROVED_REF
+    expected.update(record="CURRENT_AF20074A_047_REFREEZE_V1", authorization=authority,
+                    intake_version=25, product_anchor=fixed,
+                    intake_status="FIVE_LEG_REFROZEN_4767_TO_4787__OPENING_AND_CONTINUITY_NODES_ADMITTED")
+    expected["fixed_source_alignment"].update(
+        whole_backend_frontend_comparison_source=fixed, live_comparison_authority=authority)
+    expected["fixed_live_source"].update(
+        source_ref=fixed, backend_tree=live_oid(":backend"), frontend_tree=live_oid(":frontend"),
+        current_native_collect="NATIVE_COLLECT_ALL_FIVE_LEGS_ON_T_BYTES_AT_AF20074A_LINEAGE__RUNTIME_A_AND_INVARIANTS_JWT_GAINED_THE_OPENING_AND_CONTINUITY_TEST_FILES")
+    expected["current_source_intake"] = dict(expected["fixed_live_source"],
+        authorization=authority, source_tree=live_oid("^{tree}"), source_parent=live_oid("^"),
+        source_contract_commit=fixed, independent_v3_this_intake="NOT_RUN")
+    expected["selection_binding"].update(authority=authority, source_ref=fixed)
+    expected["current_collection_binding"].update(
+        source_ref=fixed, node_counts=CURRENT_COLLECTION_COUNTS,
+        canonical_sha256=CANONICAL_NODEID_SHA256, ordered_nodeid_sha256=CURRENT_ORDERED_NODEID_SHA256)
+    expected["current_ci_alignment"].update(
+        authority=authority, fixed_source=fixed, previous_live_source=REUSE_9E66_APPROVED_REF,
+        source_ref=fixed, node_counts=CURRENT_COLLECTION_COUNTS,
+        file_counts=CURRENT_COLLECTION_FILE_COUNTS,
+        native_collection_source_ref=fixed)
+    expected["explicit_non_claims"] = [
+        "The CTO ruling admits twenty nodes with identified provenance: the eleven test_opening_stock_continuity.py nodes in runtime-a and the nine test_owner_opening_stock.py nodes in invariants-jwt, all measured natively on T bytes; zero removals, zero cross-leg moves.",
+        "The other three legs keep their frozen node sets and orders verbatim; the freeze moves 4767 to 4787 as approved admission, not a guard relaxation.",
+        "4787 is the collected selection size, not a pass count; no hosted CI, backend body run, independent acceptance or release is claimed.",
     ]
     return expected
 

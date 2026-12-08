@@ -1,13 +1,13 @@
 {
-  "record": "CURRENT_AF20074A_047_SUPPLY_REBIND_V1",
-  "authorization": "CTO-AUTH-MVP-AF20074A-047-SUPPLY-AND-COLLECT-ZCODEW-R1-20261208",
+  "record": "CURRENT_AF20074A_047_REFREEZE_V1",
+  "authorization": "CTO-AUTH-MVP-047-REFREEZE-HOSTED-TEST-ONLY-ZCODEW-R1-20261208",
   "ruling": {
     "path": "AI_REPORT_INBOX/rc1-finite-closure-cto-20261015/CTO-REVIEW.zh-CN.md",
     "sha256": "37fa77e5ff1889c884f58ab929fe9ed06a7489446c933e9ddb81832a4c31a20c",
     "route": "APPROVED_FINITE_HYBRID_ROUTE__IMPLEMENTATION_AND_LOCAL_VALIDATION_ONLY"
   },
   "selection_binding": {
-    "authority": "CTO-AUTH-MVP-AF20074A-047-SUPPLY-AND-COLLECT-ZCODEW-R1-20261208",
+    "authority": "CTO-AUTH-MVP-047-REFREEZE-HOSTED-TEST-ONLY-ZCODEW-R1-20261208",
     "source_ref": "220ae29284ae350540a944c89419c14170185687",
     "discovered_files": 292,
     "ordinary_files": 264,
@@ -645,12 +645,12 @@
     }
   ],
   "explicit_non_claims": [
-    "The rebind admits exactly the authorized 047 supply and test-contract corrections (bootstrap_backend_test_db.sh plan/upgrade/head-assert + five current-head test expectations); T vs af20074a contains no product bytes.",
-    "The five-leg frozen selection remains the 4767 values pending native collection on T bytes; measured counts and digests are reported for CTO re-freeze adjudication and are not self-approved.",
-    "No hosted CI, backend body run, independent acceptance or release is claimed."
+    "The CTO ruling admits twenty nodes with identified provenance: the eleven test_opening_stock_continuity.py nodes in runtime-a and the nine test_owner_opening_stock.py nodes in invariants-jwt, all measured natively on T bytes; zero removals, zero cross-leg moves.",
+    "The other three legs keep their frozen node sets and orders verbatim; the freeze moves 4767 to 4787 as approved admission, not a guard relaxation.",
+    "4787 is the collected selection size, not a pass count; no hosted CI, backend body run, independent acceptance or release is claimed."
   ],
-  "intake_version": 24,
-  "intake_status": "DRIFT_LIMITED_TO_047_SUPPLY_AND_TEST_CONTRACT_CORRECTIONS__REBIND_AUTHORIZED",
+  "intake_version": 25,
+  "intake_status": "FIVE_LEG_REFROZEN_4767_TO_4787__OPENING_AND_CONTINUITY_NODES_ADMITTED",
   "product_anchor": "220ae29284ae350540a944c89419c14170185687",
   "intake_sources": [
     {
@@ -699,10 +699,10 @@
     "backend_tree": "2f3fb287eb1114a1e65840271b1d1ca17607e354",
     "frontend_tree": "474905ae7453750a6f9d2c1f3b02f3edfdb3172b",
     "historical_collection_ref": "2add5eec0f21e1bc6e505e77e9385e33a105f347",
-    "current_native_collect": "NO_NEW_COLLECTION__FIVE_LEG_NATIVE_COLLECT_PENDING_ON_T_BYTES",
+    "current_native_collect": "NATIVE_COLLECT_ALL_FIVE_LEGS_ON_T_BYTES_AT_AF20074A_LINEAGE__RUNTIME_A_AND_INVARIANTS_JWT_GAINED_THE_OPENING_AND_CONTINUITY_TEST_FILES",
     "current_hosted_ci": "NOT_RUN",
     "claim": "WHOLE_BACKEND_FRONTEND_SOURCE_COMPARISON_ONLY",
-    "authorization": "CTO-AUTH-MVP-AF20074A-047-SUPPLY-AND-COLLECT-ZCODEW-R1-20261208",
+    "authorization": "CTO-AUTH-MVP-047-REFREEZE-HOSTED-TEST-ONLY-ZCODEW-R1-20261208",
     "source_tree": "db194f7fb52299db66c99434ed8ce9d142fb62f1",
     "source_parent": "af20074acecb4a875e9f2fcf171d5b70bf5bccf8",
     "source_contract_commit": "220ae29284ae350540a944c89419c14170185687",
@@ -3080,7 +3080,7 @@
     "authority": "CTO-AUTH-2ADD-CI-ALIGNMENT-AND-FIVE-COLLECT-CODEXL-R1-20261101",
     "previous_comparison_source": "47716cdc88451e233c4142e7da0c3d82c368dd22",
     "whole_backend_frontend_comparison_source": "220ae29284ae350540a944c89419c14170185687",
-    "live_comparison_authority": "CTO-AUTH-MVP-AF20074A-047-SUPPLY-AND-COLLECT-ZCODEW-R1-20261208",
+    "live_comparison_authority": "CTO-AUTH-MVP-047-REFREEZE-HOSTED-TEST-ONLY-ZCODEW-R1-20261208",
     "historical_bindings_rebound": false,
     "overall_source_ok": false,
     "OLD_24_HOSTED_FAILURES": "OPEN__NOT_EXECUTED_THIS_TASK",
@@ -3240,24 +3240,24 @@
   "current_collection_binding": {
     "source_ref": "220ae29284ae350540a944c89419c14170185687",
     "node_counts": {
-      "runtime-a": 1743,
+      "runtime-a": 1754,
       "runtime-b": 1687,
       "topology": 819,
-      "invariants-jwt": 412,
+      "invariants-jwt": 421,
       "task-managed-pg": 106
     },
     "canonical_sha256": {
-      "runtime-a": "99d74005304dfdbab8193658174833499df606b858aa189fba651424c9b47390",
+      "runtime-a": "198a52777c93b4e8c0ea6b52fc715a5659f4cf7050aed9c943c542dcfabb2947",
       "runtime-b": "76073ad40ab8306a0cb557b6cac06f3443220f3b65727d49a66468779eeb8e04",
       "topology": "552863f3ff7bf4a7df8b9a5a93c68db71bd2ef046da3c20b8f97d6acdbe87ad1",
-      "invariants-jwt": "40dd50438a174085ad3dad72f459fb5e1afff841c1fa488f1d50c55b7e16b23e",
+      "invariants-jwt": "55d3813057ec792f7d6ffa596af4d39828f6363f5c39f92266bc02316909ea3c",
       "task-managed-pg": "b43e814ee6b719238a4c8b1f1da8042d65054148e7243604c658ca60f6dae4b9"
     },
     "ordered_nodeid_sha256": {
-      "runtime-a": "56189e38476addd484420a8d851df7d34a8f587cc3b5040d74c12ada64e8da93",
+      "runtime-a": "ce753edf4eda46642db36d1319c91ac2446391e46558fe797844b7901a28241b",
       "runtime-b": "f07b4df50845ab45a58abd9a36ec73e2952f574d6ff08e5454b9a00794ba165d",
       "topology": "9cba74eb8dcf5f1d355d06d5265e3511a9c63fb441c832070fbfa6d5fadcdcc2",
-      "invariants-jwt": "8cf883d307b56a47bab5949949c8e4ff9f8071054ea19be36a37775e53126b33",
+      "invariants-jwt": "318c00158ce0cd17366fee4a98a2243eefdcee0e5689b9af46fa8174ecae9e99",
       "task-managed-pg": "3f7244255446496481a7ddea70b02be394ee52ccf2372dc15a1e992440a14c3c"
     },
     "claim": "AUTHOR_NATIVE_COLLECT_ONLY__NOT_BUSINESS_OR_CI_PASS",
@@ -3268,7 +3268,7 @@
     "backend_tree": "2f3fb287eb1114a1e65840271b1d1ca17607e354",
     "frontend_tree": "474905ae7453750a6f9d2c1f3b02f3edfdb3172b",
     "historical_collection_ref": "2add5eec0f21e1bc6e505e77e9385e33a105f347",
-    "current_native_collect": "NO_NEW_COLLECTION__FIVE_LEG_NATIVE_COLLECT_PENDING_ON_T_BYTES",
+    "current_native_collect": "NATIVE_COLLECT_ALL_FIVE_LEGS_ON_T_BYTES_AT_AF20074A_LINEAGE__RUNTIME_A_AND_INVARIANTS_JWT_GAINED_THE_OPENING_AND_CONTINUITY_TEST_FILES",
     "current_hosted_ci": "NOT_RUN",
     "claim": "WHOLE_BACKEND_FRONTEND_SOURCE_COMPARISON_ONLY"
   },
@@ -6566,7 +6566,7 @@
     }
   },
   "current_ci_alignment": {
-    "authority": "CTO-AUTH-MVP-AF20074A-047-SUPPLY-AND-COLLECT-ZCODEW-R1-20261208",
+    "authority": "CTO-AUTH-MVP-047-REFREEZE-HOSTED-TEST-ONLY-ZCODEW-R1-20261208",
     "fixed_source": "220ae29284ae350540a944c89419c14170185687",
     "previous_live_source": "9e66de28ec4a69179d7d8e82fabe14143989bdcb",
     "selection_counts": {
@@ -6577,32 +6577,32 @@
       "non_executing": 1
     },
     "file_counts": {
-      "runtime-a": 100,
+      "runtime-a": 101,
       "runtime-b": 96,
       "topology": 40,
-      "invariants-jwt": 22,
+      "invariants-jwt": 23,
       "task-managed-pg": 6
     },
     "source_ref": "220ae29284ae350540a944c89419c14170185687",
     "node_counts": {
-      "runtime-a": 1743,
+      "runtime-a": 1754,
       "runtime-b": 1687,
       "topology": 819,
-      "invariants-jwt": 412,
+      "invariants-jwt": 421,
       "task-managed-pg": 106
     },
     "canonical_sha256": {
-      "runtime-a": "99d74005304dfdbab8193658174833499df606b858aa189fba651424c9b47390",
+      "runtime-a": "198a52777c93b4e8c0ea6b52fc715a5659f4cf7050aed9c943c542dcfabb2947",
       "runtime-b": "76073ad40ab8306a0cb557b6cac06f3443220f3b65727d49a66468779eeb8e04",
       "topology": "552863f3ff7bf4a7df8b9a5a93c68db71bd2ef046da3c20b8f97d6acdbe87ad1",
-      "invariants-jwt": "40dd50438a174085ad3dad72f459fb5e1afff841c1fa488f1d50c55b7e16b23e",
+      "invariants-jwt": "55d3813057ec792f7d6ffa596af4d39828f6363f5c39f92266bc02316909ea3c",
       "task-managed-pg": "b43e814ee6b719238a4c8b1f1da8042d65054148e7243604c658ca60f6dae4b9"
     },
     "ordered_nodeid_sha256": {
-      "runtime-a": "56189e38476addd484420a8d851df7d34a8f587cc3b5040d74c12ada64e8da93",
+      "runtime-a": "ce753edf4eda46642db36d1319c91ac2446391e46558fe797844b7901a28241b",
       "runtime-b": "f07b4df50845ab45a58abd9a36ec73e2952f574d6ff08e5454b9a00794ba165d",
       "topology": "9cba74eb8dcf5f1d355d06d5265e3511a9c63fb441c832070fbfa6d5fadcdcc2",
-      "invariants-jwt": "8cf883d307b56a47bab5949949c8e4ff9f8071054ea19be36a37775e53126b33",
+      "invariants-jwt": "318c00158ce0cd17366fee4a98a2243eefdcee0e5689b9af46fa8174ecae9e99",
       "task-managed-pg": "3f7244255446496481a7ddea70b02be394ee52ccf2372dc15a1e992440a14c3c"
     },
     "claim": "AUTHOR_NATIVE_COLLECT_ONLY__NOT_BUSINESS_OR_CI_PASS",
@@ -13645,32 +13645,32 @@
         "non_executing": 1
       },
       "file_counts": {
-        "runtime-a": 100,
+        "runtime-a": 101,
         "runtime-b": 96,
         "topology": 40,
-        "invariants-jwt": 22,
+        "invariants-jwt": 23,
         "task-managed-pg": 6
       },
       "source_ref": "ddd5f1b2c8936b44d9d3fa2618d22198dd2ca453",
       "node_counts": {
-        "runtime-a": 1743,
+        "runtime-a": 1754,
         "runtime-b": 1687,
         "topology": 819,
-        "invariants-jwt": 412,
+        "invariants-jwt": 421,
         "task-managed-pg": 106
       },
       "canonical_sha256": {
-        "runtime-a": "99d74005304dfdbab8193658174833499df606b858aa189fba651424c9b47390",
+        "runtime-a": "198a52777c93b4e8c0ea6b52fc715a5659f4cf7050aed9c943c542dcfabb2947",
         "runtime-b": "76073ad40ab8306a0cb557b6cac06f3443220f3b65727d49a66468779eeb8e04",
         "topology": "552863f3ff7bf4a7df8b9a5a93c68db71bd2ef046da3c20b8f97d6acdbe87ad1",
-        "invariants-jwt": "40dd50438a174085ad3dad72f459fb5e1afff841c1fa488f1d50c55b7e16b23e",
+        "invariants-jwt": "55d3813057ec792f7d6ffa596af4d39828f6363f5c39f92266bc02316909ea3c",
         "task-managed-pg": "b43e814ee6b719238a4c8b1f1da8042d65054148e7243604c658ca60f6dae4b9"
       },
       "ordered_nodeid_sha256": {
-        "runtime-a": "56189e38476addd484420a8d851df7d34a8f587cc3b5040d74c12ada64e8da93",
+        "runtime-a": "ce753edf4eda46642db36d1319c91ac2446391e46558fe797844b7901a28241b",
         "runtime-b": "f07b4df50845ab45a58abd9a36ec73e2952f574d6ff08e5454b9a00794ba165d",
         "topology": "9cba74eb8dcf5f1d355d06d5265e3511a9c63fb441c832070fbfa6d5fadcdcc2",
-        "invariants-jwt": "8cf883d307b56a47bab5949949c8e4ff9f8071054ea19be36a37775e53126b33",
+        "invariants-jwt": "318c00158ce0cd17366fee4a98a2243eefdcee0e5689b9af46fa8174ecae9e99",
         "task-managed-pg": "3f7244255446496481a7ddea70b02be394ee52ccf2372dc15a1e992440a14c3c"
       },
       "claim": "AUTHOR_NATIVE_COLLECT_ONLY__NOT_BUSINESS_OR_CI_PASS",
@@ -13692,24 +13692,24 @@
     "current_collection_binding": {
       "source_ref": "ddd5f1b2c8936b44d9d3fa2618d22198dd2ca453",
       "node_counts": {
-        "runtime-a": 1743,
+        "runtime-a": 1754,
         "runtime-b": 1687,
         "topology": 819,
-        "invariants-jwt": 412,
+        "invariants-jwt": 421,
         "task-managed-pg": 106
       },
       "canonical_sha256": {
-        "runtime-a": "99d74005304dfdbab8193658174833499df606b858aa189fba651424c9b47390",
+        "runtime-a": "198a52777c93b4e8c0ea6b52fc715a5659f4cf7050aed9c943c542dcfabb2947",
         "runtime-b": "76073ad40ab8306a0cb557b6cac06f3443220f3b65727d49a66468779eeb8e04",
         "topology": "552863f3ff7bf4a7df8b9a5a93c68db71bd2ef046da3c20b8f97d6acdbe87ad1",
-        "invariants-jwt": "40dd50438a174085ad3dad72f459fb5e1afff841c1fa488f1d50c55b7e16b23e",
+        "invariants-jwt": "55d3813057ec792f7d6ffa596af4d39828f6363f5c39f92266bc02316909ea3c",
         "task-managed-pg": "b43e814ee6b719238a4c8b1f1da8042d65054148e7243604c658ca60f6dae4b9"
       },
       "ordered_nodeid_sha256": {
-        "runtime-a": "56189e38476addd484420a8d851df7d34a8f587cc3b5040d74c12ada64e8da93",
+        "runtime-a": "ce753edf4eda46642db36d1319c91ac2446391e46558fe797844b7901a28241b",
         "runtime-b": "f07b4df50845ab45a58abd9a36ec73e2952f574d6ff08e5454b9a00794ba165d",
         "topology": "9cba74eb8dcf5f1d355d06d5265e3511a9c63fb441c832070fbfa6d5fadcdcc2",
-        "invariants-jwt": "8cf883d307b56a47bab5949949c8e4ff9f8071054ea19be36a37775e53126b33",
+        "invariants-jwt": "318c00158ce0cd17366fee4a98a2243eefdcee0e5689b9af46fa8174ecae9e99",
         "task-managed-pg": "3f7244255446496481a7ddea70b02be394ee52ccf2372dc15a1e992440a14c3c"
       },
       "claim": "AUTHOR_NATIVE_COLLECT_ONLY__NOT_BUSINESS_OR_CI_PASS",
@@ -13789,32 +13789,32 @@
         "non_executing": 1
       },
       "file_counts": {
-        "runtime-a": 100,
+        "runtime-a": 101,
         "runtime-b": 96,
         "topology": 40,
-        "invariants-jwt": 22,
+        "invariants-jwt": 23,
         "task-managed-pg": 6
       },
       "source_ref": "b4820cb7acccf3ee1f3f8c3324598022859dcbc5",
       "node_counts": {
-        "runtime-a": 1743,
+        "runtime-a": 1754,
         "runtime-b": 1687,
         "topology": 819,
-        "invariants-jwt": 412,
+        "invariants-jwt": 421,
         "task-managed-pg": 106
       },
       "canonical_sha256": {
-        "runtime-a": "99d74005304dfdbab8193658174833499df606b858aa189fba651424c9b47390",
+        "runtime-a": "198a52777c93b4e8c0ea6b52fc715a5659f4cf7050aed9c943c542dcfabb2947",
         "runtime-b": "76073ad40ab8306a0cb557b6cac06f3443220f3b65727d49a66468779eeb8e04",
         "topology": "552863f3ff7bf4a7df8b9a5a93c68db71bd2ef046da3c20b8f97d6acdbe87ad1",
-        "invariants-jwt": "40dd50438a174085ad3dad72f459fb5e1afff841c1fa488f1d50c55b7e16b23e",
+        "invariants-jwt": "55d3813057ec792f7d6ffa596af4d39828f6363f5c39f92266bc02316909ea3c",
         "task-managed-pg": "b43e814ee6b719238a4c8b1f1da8042d65054148e7243604c658ca60f6dae4b9"
       },
       "ordered_nodeid_sha256": {
-        "runtime-a": "56189e38476addd484420a8d851df7d34a8f587cc3b5040d74c12ada64e8da93",
+        "runtime-a": "ce753edf4eda46642db36d1319c91ac2446391e46558fe797844b7901a28241b",
         "runtime-b": "f07b4df50845ab45a58abd9a36ec73e2952f574d6ff08e5454b9a00794ba165d",
         "topology": "9cba74eb8dcf5f1d355d06d5265e3511a9c63fb441c832070fbfa6d5fadcdcc2",
-        "invariants-jwt": "8cf883d307b56a47bab5949949c8e4ff9f8071054ea19be36a37775e53126b33",
+        "invariants-jwt": "318c00158ce0cd17366fee4a98a2243eefdcee0e5689b9af46fa8174ecae9e99",
         "task-managed-pg": "3f7244255446496481a7ddea70b02be394ee52ccf2372dc15a1e992440a14c3c"
       },
       "claim": "AUTHOR_NATIVE_COLLECT_ONLY__NOT_BUSINESS_OR_CI_PASS",
@@ -13836,24 +13836,24 @@
     "current_collection_binding": {
       "source_ref": "b4820cb7acccf3ee1f3f8c3324598022859dcbc5",
       "node_counts": {
-        "runtime-a": 1743,
+        "runtime-a": 1754,
         "runtime-b": 1687,
         "topology": 819,
-        "invariants-jwt": 412,
+        "invariants-jwt": 421,
         "task-managed-pg": 106
       },
       "canonical_sha256": {
-        "runtime-a": "99d74005304dfdbab8193658174833499df606b858aa189fba651424c9b47390",
+        "runtime-a": "198a52777c93b4e8c0ea6b52fc715a5659f4cf7050aed9c943c542dcfabb2947",
         "runtime-b": "76073ad40ab8306a0cb557b6cac06f3443220f3b65727d49a66468779eeb8e04",
         "topology": "552863f3ff7bf4a7df8b9a5a93c68db71bd2ef046da3c20b8f97d6acdbe87ad1",
-        "invariants-jwt": "40dd50438a174085ad3dad72f459fb5e1afff841c1fa488f1d50c55b7e16b23e",
+        "invariants-jwt": "55d3813057ec792f7d6ffa596af4d39828f6363f5c39f92266bc02316909ea3c",
         "task-managed-pg": "b43e814ee6b719238a4c8b1f1da8042d65054148e7243604c658ca60f6dae4b9"
       },
       "ordered_nodeid_sha256": {
-        "runtime-a": "56189e38476addd484420a8d851df7d34a8f587cc3b5040d74c12ada64e8da93",
+        "runtime-a": "ce753edf4eda46642db36d1319c91ac2446391e46558fe797844b7901a28241b",
         "runtime-b": "f07b4df50845ab45a58abd9a36ec73e2952f574d6ff08e5454b9a00794ba165d",
         "topology": "9cba74eb8dcf5f1d355d06d5265e3511a9c63fb441c832070fbfa6d5fadcdcc2",
-        "invariants-jwt": "8cf883d307b56a47bab5949949c8e4ff9f8071054ea19be36a37775e53126b33",
+        "invariants-jwt": "318c00158ce0cd17366fee4a98a2243eefdcee0e5689b9af46fa8174ecae9e99",
         "task-managed-pg": "3f7244255446496481a7ddea70b02be394ee52ccf2372dc15a1e992440a14c3c"
       },
       "claim": "AUTHOR_NATIVE_COLLECT_ONLY__NOT_BUSINESS_OR_CI_PASS",
@@ -13933,32 +13933,32 @@
         "non_executing": 1
       },
       "file_counts": {
-        "runtime-a": 100,
+        "runtime-a": 101,
         "runtime-b": 96,
         "topology": 40,
-        "invariants-jwt": 22,
+        "invariants-jwt": 23,
         "task-managed-pg": 6
       },
       "source_ref": "b4820cb7acccf3ee1f3f8c3324598022859dcbc5",
       "node_counts": {
-        "runtime-a": 1743,
+        "runtime-a": 1754,
         "runtime-b": 1687,
         "topology": 819,
-        "invariants-jwt": 412,
+        "invariants-jwt": 421,
         "task-managed-pg": 106
       },
       "canonical_sha256": {
-        "runtime-a": "99d74005304dfdbab8193658174833499df606b858aa189fba651424c9b47390",
+        "runtime-a": "198a52777c93b4e8c0ea6b52fc715a5659f4cf7050aed9c943c542dcfabb2947",
         "runtime-b": "76073ad40ab8306a0cb557b6cac06f3443220f3b65727d49a66468779eeb8e04",
         "topology": "552863f3ff7bf4a7df8b9a5a93c68db71bd2ef046da3c20b8f97d6acdbe87ad1",
-        "invariants-jwt": "40dd50438a174085ad3dad72f459fb5e1afff841c1fa488f1d50c55b7e16b23e",
+        "invariants-jwt": "55d3813057ec792f7d6ffa596af4d39828f6363f5c39f92266bc02316909ea3c",
         "task-managed-pg": "b43e814ee6b719238a4c8b1f1da8042d65054148e7243604c658ca60f6dae4b9"
       },
       "ordered_nodeid_sha256": {
-        "runtime-a": "56189e38476addd484420a8d851df7d34a8f587cc3b5040d74c12ada64e8da93",
+        "runtime-a": "ce753edf4eda46642db36d1319c91ac2446391e46558fe797844b7901a28241b",
         "runtime-b": "f07b4df50845ab45a58abd9a36ec73e2952f574d6ff08e5454b9a00794ba165d",
         "topology": "9cba74eb8dcf5f1d355d06d5265e3511a9c63fb441c832070fbfa6d5fadcdcc2",
-        "invariants-jwt": "8cf883d307b56a47bab5949949c8e4ff9f8071054ea19be36a37775e53126b33",
+        "invariants-jwt": "318c00158ce0cd17366fee4a98a2243eefdcee0e5689b9af46fa8174ecae9e99",
         "task-managed-pg": "3f7244255446496481a7ddea70b02be394ee52ccf2372dc15a1e992440a14c3c"
       },
       "claim": "AUTHOR_NATIVE_COLLECT_ONLY__NOT_BUSINESS_OR_CI_PASS",
@@ -13980,24 +13980,24 @@
     "current_collection_binding": {
       "source_ref": "b4820cb7acccf3ee1f3f8c3324598022859dcbc5",
       "node_counts": {
-        "runtime-a": 1743,
+        "runtime-a": 1754,
         "runtime-b": 1687,
         "topology": 819,
-        "invariants-jwt": 412,
+        "invariants-jwt": 421,
         "task-managed-pg": 106
       },
       "canonical_sha256": {
-        "runtime-a": "99d74005304dfdbab8193658174833499df606b858aa189fba651424c9b47390",
+        "runtime-a": "198a52777c93b4e8c0ea6b52fc715a5659f4cf7050aed9c943c542dcfabb2947",
         "runtime-b": "76073ad40ab8306a0cb557b6cac06f3443220f3b65727d49a66468779eeb8e04",
         "topology": "552863f3ff7bf4a7df8b9a5a93c68db71bd2ef046da3c20b8f97d6acdbe87ad1",
-        "invariants-jwt": "40dd50438a174085ad3dad72f459fb5e1afff841c1fa488f1d50c55b7e16b23e",
+        "invariants-jwt": "55d3813057ec792f7d6ffa596af4d39828f6363f5c39f92266bc02316909ea3c",
         "task-managed-pg": "b43e814ee6b719238a4c8b1f1da8042d65054148e7243604c658ca60f6dae4b9"
       },
       "ordered_nodeid_sha256": {
-        "runtime-a": "56189e38476addd484420a8d851df7d34a8f587cc3b5040d74c12ada64e8da93",
+        "runtime-a": "ce753edf4eda46642db36d1319c91ac2446391e46558fe797844b7901a28241b",
         "runtime-b": "f07b4df50845ab45a58abd9a36ec73e2952f574d6ff08e5454b9a00794ba165d",
         "topology": "9cba74eb8dcf5f1d355d06d5265e3511a9c63fb441c832070fbfa6d5fadcdcc2",
-        "invariants-jwt": "8cf883d307b56a47bab5949949c8e4ff9f8071054ea19be36a37775e53126b33",
+        "invariants-jwt": "318c00158ce0cd17366fee4a98a2243eefdcee0e5689b9af46fa8174ecae9e99",
         "task-managed-pg": "3f7244255446496481a7ddea70b02be394ee52ccf2372dc15a1e992440a14c3c"
       },
       "claim": "AUTHOR_NATIVE_COLLECT_ONLY__NOT_BUSINESS_OR_CI_PASS",
@@ -14077,32 +14077,32 @@
         "non_executing": 1
       },
       "file_counts": {
-        "runtime-a": 100,
+        "runtime-a": 101,
         "runtime-b": 96,
         "topology": 40,
-        "invariants-jwt": 22,
+        "invariants-jwt": 23,
         "task-managed-pg": 6
       },
       "source_ref": "9e66de28ec4a69179d7d8e82fabe14143989bdcb",
       "node_counts": {
-        "runtime-a": 1743,
+        "runtime-a": 1754,
         "runtime-b": 1687,
         "topology": 819,
-        "invariants-jwt": 412,
+        "invariants-jwt": 421,
         "task-managed-pg": 106
       },
       "canonical_sha256": {
-        "runtime-a": "99d74005304dfdbab8193658174833499df606b858aa189fba651424c9b47390",
+        "runtime-a": "198a52777c93b4e8c0ea6b52fc715a5659f4cf7050aed9c943c542dcfabb2947",
         "runtime-b": "76073ad40ab8306a0cb557b6cac06f3443220f3b65727d49a66468779eeb8e04",
         "topology": "552863f3ff7bf4a7df8b9a5a93c68db71bd2ef046da3c20b8f97d6acdbe87ad1",
-        "invariants-jwt": "40dd50438a174085ad3dad72f459fb5e1afff841c1fa488f1d50c55b7e16b23e",
+        "invariants-jwt": "55d3813057ec792f7d6ffa596af4d39828f6363f5c39f92266bc02316909ea3c",
         "task-managed-pg": "b43e814ee6b719238a4c8b1f1da8042d65054148e7243604c658ca60f6dae4b9"
       },
       "ordered_nodeid_sha256": {
-        "runtime-a": "56189e38476addd484420a8d851df7d34a8f587cc3b5040d74c12ada64e8da93",
+        "runtime-a": "ce753edf4eda46642db36d1319c91ac2446391e46558fe797844b7901a28241b",
         "runtime-b": "f07b4df50845ab45a58abd9a36ec73e2952f574d6ff08e5454b9a00794ba165d",
         "topology": "9cba74eb8dcf5f1d355d06d5265e3511a9c63fb441c832070fbfa6d5fadcdcc2",
-        "invariants-jwt": "8cf883d307b56a47bab5949949c8e4ff9f8071054ea19be36a37775e53126b33",
+        "invariants-jwt": "318c00158ce0cd17366fee4a98a2243eefdcee0e5689b9af46fa8174ecae9e99",
         "task-managed-pg": "3f7244255446496481a7ddea70b02be394ee52ccf2372dc15a1e992440a14c3c"
       },
       "claim": "AUTHOR_NATIVE_COLLECT_ONLY__NOT_BUSINESS_OR_CI_PASS",
@@ -14124,24 +14124,24 @@
     "current_collection_binding": {
       "source_ref": "9e66de28ec4a69179d7d8e82fabe14143989bdcb",
       "node_counts": {
-        "runtime-a": 1743,
+        "runtime-a": 1754,
         "runtime-b": 1687,
         "topology": 819,
-        "invariants-jwt": 412,
+        "invariants-jwt": 421,
         "task-managed-pg": 106
       },
       "canonical_sha256": {
-        "runtime-a": "99d74005304dfdbab8193658174833499df606b858aa189fba651424c9b47390",
+        "runtime-a": "198a52777c93b4e8c0ea6b52fc715a5659f4cf7050aed9c943c542dcfabb2947",
         "runtime-b": "76073ad40ab8306a0cb557b6cac06f3443220f3b65727d49a66468779eeb8e04",
         "topology": "552863f3ff7bf4a7df8b9a5a93c68db71bd2ef046da3c20b8f97d6acdbe87ad1",
-        "invariants-jwt": "40dd50438a174085ad3dad72f459fb5e1afff841c1fa488f1d50c55b7e16b23e",
+        "invariants-jwt": "55d3813057ec792f7d6ffa596af4d39828f6363f5c39f92266bc02316909ea3c",
         "task-managed-pg": "b43e814ee6b719238a4c8b1f1da8042d65054148e7243604c658ca60f6dae4b9"
       },
       "ordered_nodeid_sha256": {
-        "runtime-a": "56189e38476addd484420a8d851df7d34a8f587cc3b5040d74c12ada64e8da93",
+        "runtime-a": "ce753edf4eda46642db36d1319c91ac2446391e46558fe797844b7901a28241b",
         "runtime-b": "f07b4df50845ab45a58abd9a36ec73e2952f574d6ff08e5454b9a00794ba165d",
         "topology": "9cba74eb8dcf5f1d355d06d5265e3511a9c63fb441c832070fbfa6d5fadcdcc2",
-        "invariants-jwt": "8cf883d307b56a47bab5949949c8e4ff9f8071054ea19be36a37775e53126b33",
+        "invariants-jwt": "318c00158ce0cd17366fee4a98a2243eefdcee0e5689b9af46fa8174ecae9e99",
         "task-managed-pg": "3f7244255446496481a7ddea70b02be394ee52ccf2372dc15a1e992440a14c3c"
       },
       "claim": "AUTHOR_NATIVE_COLLECT_ONLY__NOT_BUSINESS_OR_CI_PASS",
@@ -14151,6 +14151,150 @@
       "The rebind admits exactly the two reviewed backend test files of the five-red closeout (both modified, no additions or deletions); the refusal against b4820cb7 was REUSE_OBJECT_DRIFT alone.",
       "The five-leg frozen selection is unchanged: 1743/1687/819/412/106 nodes, 264 files, 4767 total; the 4767 figure remains the collected selection size, not a pass count.",
       "No business tests were rerun locally for this rebind; no hosted CI, independent acceptance or release is claimed."
+    ]
+  },
+  "previous_af20074a_rebind_alignment": {
+    "record": "CURRENT_AF20074A_047_SUPPLY_REBIND_V1",
+    "authorization": "CTO-AUTH-MVP-AF20074A-047-SUPPLY-AND-COLLECT-ZCODEW-R1-20261208",
+    "intake_status": "DRIFT_LIMITED_TO_047_SUPPLY_AND_TEST_CONTRACT_CORRECTIONS__REBIND_AUTHORIZED",
+    "intake_version": 24,
+    "product_anchor": "220ae29284ae350540a944c89419c14170185687",
+    "current_source_intake": {
+      "source_ref": "220ae29284ae350540a944c89419c14170185687",
+      "backend_tree": "2f3fb287eb1114a1e65840271b1d1ca17607e354",
+      "frontend_tree": "474905ae7453750a6f9d2c1f3b02f3edfdb3172b",
+      "historical_collection_ref": "2add5eec0f21e1bc6e505e77e9385e33a105f347",
+      "current_native_collect": "NO_NEW_COLLECTION__FIVE_LEG_NATIVE_COLLECT_PENDING_ON_T_BYTES",
+      "current_hosted_ci": "NOT_RUN",
+      "claim": "WHOLE_BACKEND_FRONTEND_SOURCE_COMPARISON_ONLY",
+      "authorization": "CTO-AUTH-MVP-AF20074A-047-SUPPLY-AND-COLLECT-ZCODEW-R1-20261208",
+      "source_tree": "db194f7fb52299db66c99434ed8ce9d142fb62f1",
+      "source_parent": "af20074acecb4a875e9f2fcf171d5b70bf5bccf8",
+      "source_contract_commit": "220ae29284ae350540a944c89419c14170185687",
+      "independent_v3_this_intake": "NOT_RUN"
+    },
+    "selection_binding": {
+      "authority": "CTO-AUTH-MVP-AF20074A-047-SUPPLY-AND-COLLECT-ZCODEW-R1-20261208",
+      "source_ref": "220ae29284ae350540a944c89419c14170185687",
+      "discovered_files": 292,
+      "ordinary_files": 264,
+      "dedicated_files": 21,
+      "ignores": 6,
+      "non_executing": 1,
+      "union": 285,
+      "intersection": 0,
+      "unknown": 0,
+      "migration_note": "test_queue_planned_reboot.py moved from runtime-b to topology (21 nodes) at ddd5f1b2"
+    },
+    "ordinary_canonical_status": "CURRENT_NATIVE_COLLECT_ONLY__NO_BODY_PASS",
+    "fixed_source_alignment": {
+      "authority": "CTO-AUTH-2ADD-CI-ALIGNMENT-AND-FIVE-COLLECT-CODEXL-R1-20261101",
+      "previous_comparison_source": "47716cdc88451e233c4142e7da0c3d82c368dd22",
+      "whole_backend_frontend_comparison_source": "220ae29284ae350540a944c89419c14170185687",
+      "live_comparison_authority": "CTO-AUTH-MVP-AF20074A-047-SUPPLY-AND-COLLECT-ZCODEW-R1-20261208",
+      "historical_bindings_rebound": false,
+      "overall_source_ok": false,
+      "OLD_24_HOSTED_FAILURES": "OPEN__NOT_EXECUTED_THIS_TASK",
+      "R7_R5_FINAL_SCAN_AND_THREE_RESOURCE_ACTION_GAPS": "RETAINED",
+      "CI_SECRET_GATE": "UNADJUDICATED",
+      "hosted_ci": "NOT_RUN",
+      "merge_deploy_owner_trial_upgrade": "NOT_AUTHORIZED"
+    },
+    "fixed_live_source": {
+      "source_ref": "220ae29284ae350540a944c89419c14170185687",
+      "backend_tree": "2f3fb287eb1114a1e65840271b1d1ca17607e354",
+      "frontend_tree": "474905ae7453750a6f9d2c1f3b02f3edfdb3172b",
+      "historical_collection_ref": "2add5eec0f21e1bc6e505e77e9385e33a105f347",
+      "current_native_collect": "NO_NEW_COLLECTION__FIVE_LEG_NATIVE_COLLECT_PENDING_ON_T_BYTES",
+      "current_hosted_ci": "NOT_RUN",
+      "claim": "WHOLE_BACKEND_FRONTEND_SOURCE_COMPARISON_ONLY"
+    },
+    "current_ci_alignment": {
+      "authority": "CTO-AUTH-MVP-AF20074A-047-SUPPLY-AND-COLLECT-ZCODEW-R1-20261208",
+      "fixed_source": "220ae29284ae350540a944c89419c14170185687",
+      "previous_live_source": "9e66de28ec4a69179d7d8e82fabe14143989bdcb",
+      "selection_counts": {
+        "tracked": 292,
+        "ordinary": 264,
+        "dedicated": 21,
+        "ignored": 6,
+        "non_executing": 1
+      },
+      "file_counts": {
+        "runtime-a": 101,
+        "runtime-b": 96,
+        "topology": 40,
+        "invariants-jwt": 23,
+        "task-managed-pg": 6
+      },
+      "source_ref": "220ae29284ae350540a944c89419c14170185687",
+      "node_counts": {
+        "runtime-a": 1754,
+        "runtime-b": 1687,
+        "topology": 819,
+        "invariants-jwt": 421,
+        "task-managed-pg": 106
+      },
+      "canonical_sha256": {
+        "runtime-a": "198a52777c93b4e8c0ea6b52fc715a5659f4cf7050aed9c943c542dcfabb2947",
+        "runtime-b": "76073ad40ab8306a0cb557b6cac06f3443220f3b65727d49a66468779eeb8e04",
+        "topology": "552863f3ff7bf4a7df8b9a5a93c68db71bd2ef046da3c20b8f97d6acdbe87ad1",
+        "invariants-jwt": "55d3813057ec792f7d6ffa596af4d39828f6363f5c39f92266bc02316909ea3c",
+        "task-managed-pg": "b43e814ee6b719238a4c8b1f1da8042d65054148e7243604c658ca60f6dae4b9"
+      },
+      "ordered_nodeid_sha256": {
+        "runtime-a": "ce753edf4eda46642db36d1319c91ac2446391e46558fe797844b7901a28241b",
+        "runtime-b": "f07b4df50845ab45a58abd9a36ec73e2952f574d6ff08e5454b9a00794ba165d",
+        "topology": "9cba74eb8dcf5f1d355d06d5265e3511a9c63fb441c832070fbfa6d5fadcdcc2",
+        "invariants-jwt": "318c00158ce0cd17366fee4a98a2243eefdcee0e5689b9af46fa8174ecae9e99",
+        "task-managed-pg": "3f7244255446496481a7ddea70b02be394ee52ccf2372dc15a1e992440a14c3c"
+      },
+      "claim": "AUTHOR_NATIVE_COLLECT_ONLY__NOT_BUSINESS_OR_CI_PASS",
+      "current_hosted_ci": "NOT_RUN",
+      "backend_body": "NOT_RUN",
+      "historical_results_rebound": false,
+      "release_ready": false,
+      "non_executing_test_files": {
+        "tests/test_s3_db_performance.py": {
+          "mode": "100644",
+          "blob": "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391",
+          "bytes": 0,
+          "reason": "Historical empty shell since addition; performance coverage remains unproved",
+          "introduced_commit": "8024432aa083aa800ab888711a77cf366a8df213"
+        }
+      },
+      "native_collection_source_ref": "220ae29284ae350540a944c89419c14170185687"
+    },
+    "current_collection_binding": {
+      "source_ref": "220ae29284ae350540a944c89419c14170185687",
+      "node_counts": {
+        "runtime-a": 1754,
+        "runtime-b": 1687,
+        "topology": 819,
+        "invariants-jwt": 421,
+        "task-managed-pg": 106
+      },
+      "canonical_sha256": {
+        "runtime-a": "198a52777c93b4e8c0ea6b52fc715a5659f4cf7050aed9c943c542dcfabb2947",
+        "runtime-b": "76073ad40ab8306a0cb557b6cac06f3443220f3b65727d49a66468779eeb8e04",
+        "topology": "552863f3ff7bf4a7df8b9a5a93c68db71bd2ef046da3c20b8f97d6acdbe87ad1",
+        "invariants-jwt": "55d3813057ec792f7d6ffa596af4d39828f6363f5c39f92266bc02316909ea3c",
+        "task-managed-pg": "b43e814ee6b719238a4c8b1f1da8042d65054148e7243604c658ca60f6dae4b9"
+      },
+      "ordered_nodeid_sha256": {
+        "runtime-a": "ce753edf4eda46642db36d1319c91ac2446391e46558fe797844b7901a28241b",
+        "runtime-b": "f07b4df50845ab45a58abd9a36ec73e2952f574d6ff08e5454b9a00794ba165d",
+        "topology": "9cba74eb8dcf5f1d355d06d5265e3511a9c63fb441c832070fbfa6d5fadcdcc2",
+        "invariants-jwt": "318c00158ce0cd17366fee4a98a2243eefdcee0e5689b9af46fa8174ecae9e99",
+        "task-managed-pg": "3f7244255446496481a7ddea70b02be394ee52ccf2372dc15a1e992440a14c3c"
+      },
+      "claim": "AUTHOR_NATIVE_COLLECT_ONLY__NOT_BUSINESS_OR_CI_PASS",
+      "migration_note": "test_queue_planned_reboot.py moved from runtime-b to topology (21 nodes) at ddd5f1b2"
+    },
+    "explicit_non_claims": [
+      "The rebind admits exactly the authorized 047 supply and test-contract corrections (bootstrap_backend_test_db.sh plan/upgrade/head-assert + five current-head test expectations); T vs af20074a contains no product bytes.",
+      "The five-leg frozen selection remains the 4767 values pending native collection on T bytes; measured counts and digests are reported for CTO re-freeze adjudication and are not self-approved.",
+      "No hosted CI, backend body run, independent acceptance or release is claimed."
     ]
   },
   "recovered_native_node_maps": {

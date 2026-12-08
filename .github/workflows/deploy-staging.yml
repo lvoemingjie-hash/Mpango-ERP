@@ -47,8 +47,8 @@ jobs:
           - shard: runtime-a
             job-timeout-minutes: 50
             pytest-timeout: 40m
-            expected-files: "100"
-            expected-nodes: "1743"
+            expected-files: "101"
+            expected-nodes: "1754"
           - shard: runtime-b
             job-timeout-minutes: 25
             pytest-timeout: 18m
@@ -62,8 +62,8 @@ jobs:
           - shard: invariants-jwt
             job-timeout-minutes: 30
             pytest-timeout: 25m
-            expected-files: "22"
-            expected-nodes: "412"
+            expected-files: "23"
+            expected-nodes: "421"
           - shard: task-managed-pg
             job-timeout-minutes: 20
             pytest-timeout: 13m

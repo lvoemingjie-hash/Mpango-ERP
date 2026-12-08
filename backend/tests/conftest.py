@@ -319,6 +319,60 @@ async def _assert_test_ledger_guard_contract(session: AsyncSession) -> None:
         )
 
 
+# Column contract the ``skus`` compat statement in _bootstrap_tenant_test_schema
+# establishes for a lightweight (pre-039) test schema: the catalog type name
+# and, where one is required, the catalog form of the default expression.
+_SKUS_COMPAT_COLUMNS = {
+    "name": ("character varying(255)", None),
+    "unit": ("character varying(32)", "'unit'::character varying"),
+    "category": ("character varying(64)", None),
+}
+_SKUS_COMPAT_ALTER = (
+    "ALTER COLUMN name TYPE VARCHAR(255), "
+    "ALTER COLUMN unit TYPE VARCHAR(32), "
+    "ALTER COLUMN unit SET DEFAULT 'unit', "
+    "ALTER COLUMN category TYPE VARCHAR(64)"
+)
+
+
+async def _skus_compat_repairs(session: AsyncSession, tenant_schema: str) -> list[str]:
+    """Compat sub-commands the live ``skus`` columns still need (read-only).
+
+    Migration 047 installs the tenant guard ``opening_sku_changed`` with an
+    ``UPDATE OF`` column list that names ``skus.unit``; PostgreSQL refuses
+    ``ALTER COLUMN ... TYPE`` on a column used in a trigger definition.  A
+    formally bootstrapped schema already carries _SKUS_COMPAT_COLUMNS, so the
+    compat ALTER is redundant there.  Nothing is skipped without checking the
+    live catalog: only the sub-commands that would change something are
+    returned, and a guarded schema that really deviates keeps failing with
+    PostgreSQL's own error.  An unexpected shape (a column or the table
+    missing) returns the original statement so PostgreSQL reports it as before.
+    """
+    columns = ", ".join(f"'{column}'" for column in _SKUS_COMPAT_COLUMNS)
+    rows = (await session.execute(text(f"""
+        SELECT a.attname,
+               format_type(a.atttypid, a.atttypmod) AS data_type,
+               pg_get_expr(d.adbin, d.adrelid) AS default_expr
+          FROM pg_attribute a
+          LEFT JOIN pg_attrdef d
+                 ON d.adrelid = a.attrelid AND d.adnum = a.attnum
+         WHERE a.attrelid = to_regclass(:relation)
+           AND a.attname IN ({columns})
+           AND a.attnum > 0 AND NOT a.attisdropped
+    """), {"relation": f'"{tenant_schema}".skus'})).mappings().all()
+    live = {row["attname"]: (row["data_type"], row["default_expr"]) for row in rows}
+    if set(live) != set(_SKUS_COMPAT_COLUMNS):
+        return [_SKUS_COMPAT_ALTER]
+    repairs = []
+    for column, (data_type, default_expr) in _SKUS_COMPAT_COLUMNS.items():
+        actual_type, actual_default = live[column]
+        if actual_type != data_type:
+            repairs.append(f"ALTER COLUMN {column} TYPE {data_type}")
+        if default_expr is not None and actual_default != default_expr:
+            repairs.append(f"ALTER COLUMN {column} SET DEFAULT {default_expr}")
+    return repairs
+
+
 async def _bootstrap_tenant_test_schema(session: AsyncSession, tenant_schema: str) -> None:
     """Ensure tenant test schema/tables exist for S5 order+ledger integration tests."""
     # Fail-closed authority contract BEFORE any write: no CREATE SCHEMA, no
@@ -539,13 +593,8 @@ async def _bootstrap_tenant_test_schema(session: AsyncSession, tenant_schema: st
             updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP
         )
     """))
-    await session.execute(text(f'''
-        ALTER TABLE "{tenant_schema}".skus
-            ALTER COLUMN name TYPE VARCHAR(255),
-            ALTER COLUMN unit TYPE VARCHAR(32),
-            ALTER COLUMN unit SET DEFAULT 'unit',
-            ALTER COLUMN category TYPE VARCHAR(64)
-    '''))
+    for repair in await _skus_compat_repairs(session, tenant_schema):
+        await session.execute(text(f'ALTER TABLE "{tenant_schema}".skus {repair}'))
 
     # Upgrade a pre-existing lightweight test schema without guessing SKU identity.
     await session.execute(text(f'''

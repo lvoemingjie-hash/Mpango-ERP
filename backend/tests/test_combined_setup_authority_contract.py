@@ -1127,13 +1127,13 @@ def _canonical_two_role_lifecycle(server, resource_root):
             with admin.cursor() as cur:
                 cur.execute("SELECT version_num FROM alembic_version")
                 installed_heads = cur.fetchall()
-                assert installed_heads == [("046_staff_credential_recovery",)]
+                assert installed_heads == [("047_owner_opening_stock",)]
                 cur.execute("UPDATE alembic_version SET version_num = "
                             "'038_catalog_identity_vertical_slice'")
             with pytest.raises(RuntimeError) as excinfo:
                 run_coroutine(_boot_refuses())
             assert "database is at ['038_catalog_identity_vertical_slice']" in str(excinfo.value)
-            assert "requires exactly ['046_staff_credential_recovery']" in str(excinfo.value)
+            assert "requires exactly ['047_owner_opening_stock']" in str(excinfo.value)
             assert _tenant_schema_count(admin) == 0
             with admin.cursor() as cur:
                 cur.execute("UPDATE alembic_version SET version_num = %s", installed_heads[0])

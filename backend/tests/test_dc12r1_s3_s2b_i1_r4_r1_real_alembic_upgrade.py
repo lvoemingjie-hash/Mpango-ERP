@@ -51,7 +51,7 @@ REV_036 = "036_retailer_mvp_identity"
 REV_037 = "037_payment_declarations_schema"
 REV_038 = "038_catalog_identity_vertical_slice"
 REV_HEAD = "039_order_credit_holds"  # Frozen historical target, not current metadata head
-CURRENT_HEAD = "046_staff_credential_recovery"
+CURRENT_HEAD = "047_owner_opening_stock"
 
 DECL = "payment_declarations"
 RECEIPT = "receipt_sequences"

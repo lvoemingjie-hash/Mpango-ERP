@@ -4,11 +4,27 @@ from __future__ import annotations
 
 from decimal import Decimal
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 
 from models.catalog_product import CatalogProduct
 from models.order import OrderItem
 from models.sku import SKU
+
+
+async def assert_dedicated_tenant_empty(session, schema: str, *tables: str) -> None:
+    """Prove a case's one-off, formally provisioned tenant still starts empty.
+
+    The ``TRUNCATE ... CASCADE`` the inventory cases used to run on the
+    movement journal is refused on a 047 schema: the cascade reaches the
+    protected ``opening_stock_records`` and its ``opening_record_no_truncate``
+    guard raises ``OPENING_STOCK_RECORD_IMMUTABLE``. An empty starting point
+    is therefore a precondition to verify for the tables a case is about to
+    use - never a wipe to perform. A table that already holds rows fails
+    closed.
+    """
+    for table in tables:
+        count = await session.scalar(text(f'SELECT count(*) FROM "{schema}"."{table}"'))
+        assert count == 0, f"DEDICATED_TENANT_NOT_EMPTY: {schema}.{table} holds {count} rows"
 
 
 async def create_sku_with_catalog(

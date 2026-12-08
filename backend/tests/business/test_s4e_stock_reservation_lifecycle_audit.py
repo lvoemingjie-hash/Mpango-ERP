@@ -26,7 +26,11 @@ from models.inventory_reservation import InventoryReservation
 from models.inventory_stock import InventoryStock
 from models.order import Order, OrderItem, OrderStatus
 from models.sku import SKU
-from tests.catalog_identity_helpers import create_sku_with_catalog, stable_order_items
+from tests.catalog_identity_helpers import (
+    assert_dedicated_tenant_empty,
+    create_sku_with_catalog,
+    stable_order_items,
+)
 from schemas.order import PayOrderRequest
 from tests.order_state_r2.contract_helpers import ensure_binding as _r2_ensure_binding
 from tests.rc2_current_contract_support import current_trading_session as async_session, create_verified_draft
@@ -56,13 +60,15 @@ def _token_for(*, tenant_id: str, tenant_schema: str) -> TokenPayload:
 
 async def _prepare_inventory_schema(async_session: AsyncSession) -> None:
     schema = async_session.info["tenant_schema"]
-    await async_session.execute(
-        text(
-            f'TRUNCATE TABLE "{schema}".inventory_movements, '
-            f'"{schema}".inventory_reservations, '
-            f'"{schema}".inventory_stocks, '
-            f'"{schema}".skus RESTART IDENTITY CASCADE'
-        )
+    # 047 refuses TRUNCATE on the movement journal (opening_stock_records is
+    # protected); this case's one-off tenant is the empty starting point.
+    await assert_dedicated_tenant_empty(
+        async_session,
+        schema,
+        "inventory_movements",
+        "inventory_reservations",
+        "inventory_stocks",
+        "skus",
     )
     await async_session.commit()
 

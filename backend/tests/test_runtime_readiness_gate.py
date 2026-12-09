@@ -213,6 +213,13 @@ def _binds_name(node, name):
     return False
 
 
+def _star_import_lines(tree):
+    """Lines of the ``from ... import *`` statements under ``tree``.  A star import
+    binds names without naming them, so what it binds cannot be shown statically."""
+    return [node.lineno for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)
+            and any(alias.name == "*" for alias in node.names)]
+
+
 def _revision_name_literal(tree, name, use, migration, backend_dir):
     """String literal behind a ``revision`` / ``down_revision`` that is a name.
 
@@ -223,15 +230,21 @@ def _revision_name_literal(tree, name, use, migration, backend_dir):
     string-literal definition is returned.  One alias of one top-level
     statement written before the use may bind the name in the whole migration:
     a repeated alias and any other, conditional or nested, import of the name
-    are refused alike.  An unknown source, a name that cannot be resolved, or
-    more than one definition raises ValueError, so the revision fails the
-    contract loudly instead of disappearing from it.
+    are refused alike, and so is a ``from ... import *`` in the migration or in
+    that module: what it binds cannot be shown without running it.  An unknown
+    source, a name that cannot be resolved, or more than one definition raises
+    ValueError, so the revision fails the contract loudly instead of
+    disappearing from it.
     """
     def unresolved(reason):
         return ValueError(
             f"READINESS_REVISION_NAME_UNRESOLVED: {name!r} in {migration.name}: {reason}")
 
     root = backend_dir.resolve()
+    stars = _star_import_lines(tree)
+    if stars:
+        raise unresolved(f"a star import at line(s) {stars} may bind the name without "
+                         "naming it")
     imports = [(node, alias) for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)
                for alias in node.names if (alias.asname or alias.name) == name]
     own = [node for node in ast.walk(tree) if _binds_name(node, name)
@@ -259,6 +272,10 @@ def _revision_name_literal(tree, name, use, migration, backend_dir):
         raise unresolved(f"module {source.module!r} resolves outside {root.name}")
     constant = alias.name
     module = ast.parse(path.read_bytes())
+    stars = _star_import_lines(module)
+    if stars:
+        raise unresolved(f"a star import at line(s) {stars} of {path.relative_to(root)} may "
+                         f"bind {constant!r} without naming it")
     definitions = [node for node in ast.walk(module) if _binds_name(node, constant)]
     if len(definitions) != 1:
         raise unresolved(f"{len(definitions)} definitions of {constant!r} in "

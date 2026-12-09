@@ -18,6 +18,7 @@ evidence.
 from __future__ import annotations
 
 import asyncio
+import ast
 import importlib.util
 import os
 import re
@@ -188,15 +189,91 @@ def _entrypoint_invokes_gate_helper(entrypoint_text: str) -> None:
     assert "sys.exit(main())" in entrypoint_text
 
 
-def test_entrypoint_delegates_to_the_gate_helper():
-    text = ENTRYPOINT.read_text(encoding="utf-8")
-    _entrypoint_invokes_gate_helper(text)
-    import ast
+def _binds_name(node, name):
+    """Whether an AST node binds ``name``: an assignment at any depth (named,
+    annotated or augmented expressions included), an import, a def/class, or
+    a loop/with target."""
+    if isinstance(node, ast.AnnAssign) and node.value is None:
+        return False
+    if isinstance(node, ast.Assign | ast.AugAssign | ast.AnnAssign | ast.NamedExpr):
+        targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+        return any(isinstance(target, ast.Name) and target.id == name
+                   for holder in targets for target in ast.walk(holder))
+    if isinstance(node, ast.Import | ast.ImportFrom):
+        return any((alias.asname or alias.name.split(".")[0]) == name for alias in node.names)
+    if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+        return node.name == name
+    if isinstance(node, ast.For | ast.AsyncFor | ast.comprehension):
+        return any(isinstance(target, ast.Name) and target.id == name
+                   for target in ast.walk(node.target))
+    if isinstance(node, ast.With | ast.AsyncWith):
+        return any(isinstance(target, ast.Name) and target.id == name
+                   for item in node.items if item.optional_vars
+                   for target in ast.walk(item.optional_vars))
+    return False
 
+
+def _revision_name_literal(tree, name, use, migration, backend_dir):
+    """String literal behind a ``revision`` / ``down_revision`` that is a name.
+
+    047 declares ``revision = OPENING_STOCK_REVISION``.  The name is followed
+    only through the one explicit ``from <module> import <name>`` written in
+    the same migration, to the one module file that name denotes under
+    ``backend_dir``; that file is read and parsed, never imported.  Its single
+    string-literal definition is returned.  An unknown source, a name that
+    cannot be resolved, or more than one definition raises ValueError, so the
+    revision fails the contract loudly instead of disappearing from it.
+    """
+    def unresolved(reason):
+        return ValueError(
+            f"READINESS_REVISION_NAME_UNRESOLVED: {name!r} in {migration.name}: {reason}")
+
+    root = backend_dir.resolve()
+    imports = [node for node in tree.body if isinstance(node, ast.ImportFrom)
+               and any((alias.asname or alias.name) == name for alias in node.names)]
+    own = [node for node in ast.walk(tree) if _binds_name(node, name)
+           and not isinstance(node, ast.ImportFrom)]
+    if len(imports) != 1 or own or imports[0].lineno > use.lineno:
+        raise unresolved("expected one earlier explicit import and no other binding; found "
+                         f"{len(imports)} import(s) and {len(own)} other binding(s)")
+    source = imports[0]
+    parts = (source.module or "").split(".")
+    if source.level or not all(part.isidentifier() for part in parts):
+        raise unresolved(f"{source.module!r} is not an explicit module of this tree")
+    base = root.joinpath(*parts)
+    files = [path for path in (base.with_name(base.name + ".py"), base / "__init__.py")
+             if path.is_file()]
+    if len(files) != 1:
+        raise unresolved(f"module {source.module!r} is not exactly one file under {root.name}")
+    path = files[0].resolve()
+    if not path.is_relative_to(root):
+        raise unresolved(f"module {source.module!r} resolves outside {root.name}")
+    constant = next(alias.name for alias in source.names if (alias.asname or alias.name) == name)
+    module = ast.parse(path.read_bytes())
+    definitions = [node for node in ast.walk(module) if _binds_name(node, constant)]
+    if len(definitions) != 1:
+        raise unresolved(f"{len(definitions)} definitions of {constant!r} in "
+                         f"{path.relative_to(root)}")
+    definition = definitions[0]
+    value = getattr(definition, "value", None)
+    if (not any(statement is definition for statement in module.body)
+            or not isinstance(value, ast.Constant) or not isinstance(value.value, str)):
+        raise unresolved(f"{constant!r} is not one module-level string literal in "
+                         f"{path.relative_to(root)}")
+    return value.value
+
+
+def _alembic_revision_graph(backend_dir):
+    """(revisions, parents) declared by every migration under backend_dir.
+
+    Values are literals, or names resolved to their single in-tree string
+    literal (see _revision_name_literal).
+    """
     revisions = set()
     parents = set()
-    for path in (BACKEND_DIR / "alembic" / "versions").glob("*.py"):
-        for node in ast.parse(path.read_bytes()).body:
+    for path in (backend_dir / "alembic" / "versions").glob("*.py"):
+        tree = ast.parse(path.read_bytes())
+        for node in tree.body:
             targets = node.targets if isinstance(node, ast.Assign) else (
                 [node.target] if isinstance(node, ast.AnnAssign) else [])
             for target in targets:
@@ -204,13 +281,21 @@ def test_entrypoint_delegates_to_the_gate_helper():
                     "revision", "down_revision"
                 }:
                     continue
-                value = ast.literal_eval(node.value)
+                value = (_revision_name_literal(tree, node.value.id, node, path, backend_dir)
+                         if isinstance(node.value, ast.Name) else ast.literal_eval(node.value))
                 if target.id == "revision":
                     revisions.add(value)
                 elif isinstance(value, (tuple, list)):
                     parents.update(value)
                 elif value is not None:
                     parents.add(value)
+    return revisions, parents
+
+
+def test_entrypoint_delegates_to_the_gate_helper():
+    text = ENTRYPOINT.read_text(encoding="utf-8")
+    _entrypoint_invokes_gate_helper(text)
+    revisions, parents = _alembic_revision_graph(BACKEND_DIR)
     assert revisions - parents == {_load_helper().REQUIRED_REVISION}, \
         "READINESS_REVISION_MUST_EQUAL_UNIQUE_ALEMBIC_LEAF"
 

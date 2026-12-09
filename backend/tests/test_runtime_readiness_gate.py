@@ -220,23 +220,32 @@ def _revision_name_literal(tree, name, use, migration, backend_dir):
     only through the one explicit ``from <module> import <name>`` written in
     the same migration, to the one module file that name denotes under
     ``backend_dir``; that file is read and parsed, never imported.  Its single
-    string-literal definition is returned.  An unknown source, a name that
-    cannot be resolved, or more than one definition raises ValueError, so the
-    revision fails the contract loudly instead of disappearing from it.
+    string-literal definition is returned.  One alias of one top-level
+    statement written before the use may bind the name in the whole migration:
+    a repeated alias and any other, conditional or nested, import of the name
+    are refused alike.  An unknown source, a name that cannot be resolved, or
+    more than one definition raises ValueError, so the revision fails the
+    contract loudly instead of disappearing from it.
     """
     def unresolved(reason):
         return ValueError(
             f"READINESS_REVISION_NAME_UNRESOLVED: {name!r} in {migration.name}: {reason}")
 
     root = backend_dir.resolve()
-    imports = [node for node in tree.body if isinstance(node, ast.ImportFrom)
-               and any((alias.asname or alias.name) == name for alias in node.names)]
+    imports = [(node, alias) for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)
+               for alias in node.names if (alias.asname or alias.name) == name]
     own = [node for node in ast.walk(tree) if _binds_name(node, name)
            and not isinstance(node, ast.ImportFrom)]
-    if len(imports) != 1 or own or imports[0].lineno > use.lineno:
-        raise unresolved("expected one earlier explicit import and no other binding; found "
-                         f"{len(imports)} import(s) and {len(own)} other binding(s)")
-    source = imports[0]
+    if len(imports) != 1 or own:
+        raise unresolved("expected one explicit import and no other binding; found "
+                         f"{len(imports)} import alias(es) in "
+                         f"{len({node for node, _ in imports})} statement(s) "
+                         f"and {len(own)} other binding(s)")
+    source, alias = imports[0]
+    if not any(node is source for node in tree.body) or (
+            source.lineno, source.col_offset) > (use.lineno, use.col_offset):
+        raise unresolved("the explicit import is not a top-level statement "
+                         "written before the use")
     parts = (source.module or "").split(".")
     if source.level or not all(part.isidentifier() for part in parts):
         raise unresolved(f"{source.module!r} is not an explicit module of this tree")
@@ -248,7 +257,7 @@ def _revision_name_literal(tree, name, use, migration, backend_dir):
     path = files[0].resolve()
     if not path.is_relative_to(root):
         raise unresolved(f"module {source.module!r} resolves outside {root.name}")
-    constant = next(alias.name for alias in source.names if (alias.asname or alias.name) == name)
+    constant = alias.name
     module = ast.parse(path.read_bytes())
     definitions = [node for node in ast.walk(module) if _binds_name(node, constant)]
     if len(definitions) != 1:

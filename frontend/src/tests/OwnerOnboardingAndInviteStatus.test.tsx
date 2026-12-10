@@ -110,6 +110,9 @@ describe('Home guide for a business that has no customers yet', () => {
     const pricing = step(/price/i);
     expect(firstCustomer.index).toBeLessThan(pricing.index);
     expect(firstCustomer.link).toHaveAttribute('href', '/retailers/invite');
+    // The step names what clicking it does. Binding is the customer's own action, not an Owner's.
+    expect(labels[firstCustomer.index]).toMatch(/^\d+\. Invite your first customer$/);
+    expect(labels.some(label => /bind/i.test(label))).toBe(false);
     expect(pricing.link).toHaveAttribute('href', '/pricing');
     const shortcuts = within(screen.getByRole('region', { name: 'Your work shortcuts' }));
     expect(shortcuts.getByRole('link', { name: 'Record first opening stock' }))
@@ -132,7 +135,9 @@ describe('Pricing page when the business has no customers', () => {
     mountPricing();
     // The first status is the "select a customer" hint; wait for the empty state to replace it.
     await waitFor(() => expect(screen.getByRole('status'))
-      .toHaveTextContent('No customers yet. Add or invite your first customer, then come back to pricing.'));
+      .toHaveTextContent('No customers yet. Invite your first customer, then come back to pricing.'));
+    // There is no "add a customer" entry for an Owner, so the page must not promise one.
+    expect(screen.getByRole('status')).not.toHaveTextContent(/\badd\b/i);
     expect(screen.queryByText(/select a customer above/i)).not.toBeInTheDocument();
     const entries = screen.getByRole('navigation', { name: 'Ways to get your first customer' });
     expect(within(entries).getByRole('link', { name: 'Invite a customer' })).toHaveAttribute('href', '/retailers/invite');
@@ -152,7 +157,8 @@ describe('Pricing page when the business has no customers', () => {
     signIn(salesClerk);
     mountPricing();
     await waitFor(() => expect(screen.getByRole('status'))
-      .toHaveTextContent('Ask your business owner to add or invite the first customer, then come back to pricing.'));
+      .toHaveTextContent('Ask your business owner to invite the first customer, then come back to pricing.'));
+    expect(screen.getByRole('status')).not.toHaveTextContent(/\badd\b/i);
     const entries = within(screen.getByRole('navigation', { name: 'Ways to get your first customer' }));
     expect(entries.queryByRole('link', { name: /invite/i })).not.toBeInTheDocument();
     expect(entries.getByRole('link', { name: 'Customers' })).toHaveAttribute('href', '/retailers');

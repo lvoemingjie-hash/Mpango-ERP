@@ -68,10 +68,11 @@ export function RetailerPricingPage() {
     {customerError && <p role="alert" className="text-red-700">{customerError}</p>}
     {!customerError && !customersLoaded && <p aria-live="polite">Loading customers...</p>}
     {customersLoaded && retailers.length === 0 && <div className="space-y-3">
-      {/* A customer price needs a customer: say where to go instead of leaving an empty picker. */}
+      {/* A customer price needs a customer: say where to go instead of leaving an empty picker.
+          Inviting is the only Owner action offered here, so the copy promises nothing else. */}
       <p role="status">{navigation.inviteCustomers
-        ? 'No customers yet. Add or invite your first customer, then come back to pricing.'
-        : 'No customers yet. Ask your business owner to add or invite the first customer, then come back to pricing.'}</p>
+        ? 'No customers yet. Invite your first customer, then come back to pricing.'
+        : 'No customers yet. Ask your business owner to invite the first customer, then come back to pricing.'}</p>
       {(navigation.inviteCustomers || navigation.customers) && <nav aria-label="Ways to get your first customer" className="flex flex-wrap gap-2">
         {navigation.inviteCustomers && <Link to="/retailers/invite" className="btn-primary text-sm">Invite a customer</Link>}
         {navigation.customers && <Link to="/retailers" className="btn-secondary text-sm">Customers</Link>}

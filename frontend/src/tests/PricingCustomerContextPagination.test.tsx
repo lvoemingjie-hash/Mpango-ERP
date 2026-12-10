@@ -256,7 +256,7 @@ describe('Pricing customer context and pagination', () => {
     vi.mocked(retailerService.getAll).mockResolvedValueOnce(customers([]) as never);
     const view = render(<RetailerPricingPage />);
     // This session can neither invite nor read customers, so it is pointed to the Owner and gets no link.
-    expect(await screen.findByText('No customers yet. Ask your business owner to add or invite the first customer, then come back to pricing.')).toBeInTheDocument();
+    expect(await screen.findByText('No customers yet. Ask your business owner to invite the first customer, then come back to pricing.')).toBeInTheDocument();
     expect(screen.queryByRole('link')).not.toBeInTheDocument();
     expect(screen.queryByText(/select a customer above/i)).not.toBeInTheDocument();
     expect(pricingService.getPrices).not.toHaveBeenCalled(); view.unmount();

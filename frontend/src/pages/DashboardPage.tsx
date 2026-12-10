@@ -32,7 +32,8 @@ export function DashboardPage() {
     navigation.products ? { to: '/skus', label: navigation.addProducts ? 'Add products and pack sizes' : 'View products' } : null,
     navigation.stock ? { to: '/inventory', label: 'Check stock' } : null,
     // The first customer comes before pricing: a customer price needs a customer.
-    navigation.inviteCustomers ? { to: '/retailers/invite', label: 'Invite or bind your first customer' } : null,
+    // The step leads to the invite page, so it names only inviting; binding is the customer's own step.
+    navigation.inviteCustomers ? { to: '/retailers/invite', label: 'Invite your first customer' } : null,
     navigation.pricing ? { to: '/pricing', label: 'Set prices for your customers' } : null,
     navigation.sales ? { to: '/orders', label: 'Review orders' } : null,
   ].filter(step => step !== null);

@@ -267,7 +267,7 @@ describe('S5-B frontend real user smoke gate', () => {
     expect(screen.getByRole('option', { name: 'Select customer' })).toHaveValue('');
     expect(screen.getAllByRole('option')).toHaveLength(1);
     // With no customer to price for, the page says what to do first and offers the existing entries.
-    expect(screen.getByRole('status')).toHaveTextContent('No customers yet. Add or invite your first customer, then come back to pricing.');
+    expect(screen.getByRole('status')).toHaveTextContent('No customers yet. Invite your first customer, then come back to pricing.');
     const firstCustomer = within(screen.getByRole('navigation', { name: 'Ways to get your first customer' }));
     expect(firstCustomer.getByRole('link', { name: 'Invite a customer' })).toHaveAttribute('href', '/retailers/invite');
     expect(firstCustomer.getByRole('link', { name: 'Customers' })).toHaveAttribute('href', '/retailers');

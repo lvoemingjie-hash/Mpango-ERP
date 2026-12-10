@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AxiosAdapter, AxiosRequestConfig, AxiosResponse, InternalAxiosRequestConfig } from 'axios';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 import { App } from '@/App';
@@ -14,6 +14,8 @@ const ADMIN_PERMISSIONS = [
   'finance:read',
   'inventory:read',
   'inventory:update',
+  // Granted to the admin role at tenant bootstrap (backend ADMIN_PERMISSIONS).
+  'invitations:create',
   'orders:create',
   'orders:read',
   'orders:update',
@@ -264,7 +266,11 @@ describe('S5-B frontend real user smoke gate', () => {
     expect(customer).toHaveValue('');
     expect(screen.getByRole('option', { name: 'Select customer' })).toHaveValue('');
     expect(screen.getAllByRole('option')).toHaveLength(1);
-    expect(screen.getByRole('status')).toHaveTextContent(/select a customer above/i);
+    // With no customer to price for, the page says what to do first and offers the existing entries.
+    expect(screen.getByRole('status')).toHaveTextContent('No customers yet. Add or invite your first customer, then come back to pricing.');
+    const firstCustomer = within(screen.getByRole('navigation', { name: 'Ways to get your first customer' }));
+    expect(firstCustomer.getByRole('link', { name: 'Invite a customer' })).toHaveAttribute('href', '/retailers/invite');
+    expect(firstCustomer.getByRole('link', { name: 'Customers' })).toHaveAttribute('href', '/retailers');
     expect(screen.queryByRole('columnheader', { name: 'Base price' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^Save/ })).not.toBeInTheDocument();
     expect(handled.filter(key => key.startsWith('GET /pricing/'))).toEqual([]);

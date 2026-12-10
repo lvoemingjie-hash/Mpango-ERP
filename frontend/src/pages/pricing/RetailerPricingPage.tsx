@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { retailerService, type RetailerWithBinding } from '@/services/retailerService';
 import { pricingService } from '@/services/pricingService';
 import { useAuthStore } from '@/stores/authStore';
 import { normalizeApiError } from '@/utils/errorHandling';
+import { wholesalerNavigation } from '@/utils/wholesalerNavigation';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { formatMoney } from '@/utils/printFormat';
 import { basePriceErrorMessage } from '@/components/pricing/BasePriceDialog';
@@ -28,6 +30,8 @@ export function RetailerPricingPage() {
   const [customersLoaded, setCustomersLoaded] = useState(false);
   const [customerError, setCustomerError] = useState('');
   const [page, setPage] = useState(1);
+  const user = useAuthStore(s => s.user);
+  const navigation = wholesalerNavigation(user);
   useEffect(() => {
     let current = true;
     setCustomersLoaded(false); setCustomerError(''); setRetailers([]);
@@ -63,8 +67,17 @@ export function RetailerPricingPage() {
     </nav>
     {customerError && <p role="alert" className="text-red-700">{customerError}</p>}
     {!customerError && !customersLoaded && <p aria-live="polite">Loading customers...</p>}
-    {customersLoaded && retailers.length === 0 && <p>No customers found.</p>}
-    {!customer && <p role="status">Select a customer above to view and maintain base prices and customer-specific prices.</p>}
+    {customersLoaded && retailers.length === 0 && <div className="space-y-3">
+      {/* A customer price needs a customer: say where to go instead of leaving an empty picker. */}
+      <p role="status">{navigation.inviteCustomers
+        ? 'No customers yet. Add or invite your first customer, then come back to pricing.'
+        : 'No customers yet. Ask your business owner to add or invite the first customer, then come back to pricing.'}</p>
+      {(navigation.inviteCustomers || navigation.customers) && <nav aria-label="Ways to get your first customer" className="flex flex-wrap gap-2">
+        {navigation.inviteCustomers && <Link to="/retailers/invite" className="btn-primary text-sm">Invite a customer</Link>}
+        {navigation.customers && <Link to="/retailers" className="btn-secondary text-sm">Customers</Link>}
+      </nav>}
+    </div>}
+    {!customer && !(customersLoaded && retailers.length === 0) && <p role="status">Select a customer above to view and maintain base prices and customer-specific prices.</p>}
     {customer && <CustomerPrices key={customer.id + ':' + page} retailerId={customer.id} page={page} changePage={setPage} />}
   </div>;
 }

@@ -255,7 +255,10 @@ describe('Pricing customer context and pagination', () => {
   it('empty customers and current read failures stay explicit with no available write', async () => {
     vi.mocked(retailerService.getAll).mockResolvedValueOnce(customers([]) as never);
     const view = render(<RetailerPricingPage />);
-    expect(await screen.findByText('No customers found.')).toBeInTheDocument();
+    // This session can neither invite nor read customers, so it is pointed to the Owner and gets no link.
+    expect(await screen.findByText('No customers yet. Ask your business owner to add or invite the first customer, then come back to pricing.')).toBeInTheDocument();
+    expect(screen.queryByRole('link')).not.toBeInTheDocument();
+    expect(screen.queryByText(/select a customer above/i)).not.toBeInTheDocument();
     expect(pricingService.getPrices).not.toHaveBeenCalled(); view.unmount();
     vi.mocked(pricingService.getPrices).mockRejectedValueOnce(new Error('current prices unavailable'));
     render(<RetailerPricingPage />); await selectCustomer('A');

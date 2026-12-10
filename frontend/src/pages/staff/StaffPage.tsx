@@ -39,6 +39,13 @@ function staffActionFailure(error: unknown, action?: StaffAction): string {
   return 'Action not completed. Check the employee details before trying again.';
 }
 
+// "No invitation sent yet" and "send request accepted" are both stored as 'invited', and the
+// list cannot tell them apart. The row therefore never claims an invitation; only the Owner's
+// own successful send (see the invitation form) says that a request was accepted.
+function employmentLabel(state: StaffMember['employment_state']) {
+  return state === 'invited' ? 'Pending activation' : state;
+}
+
 export function StaffPage() {
   const [members,setMembers]=useState<StaffMember[]>([]);
   const [email,setEmail]=useState('');
@@ -91,7 +98,7 @@ export function StaffPage() {
     <form className="space-y-4 rounded-xl border border-gray-200 bg-white p-4" onSubmit={e=>{e.preventDefault();void act(async()=>{
       await staffService.create({email,full_name:name,template_key:job,adopt_existing:adopt},key.current);
       key.current=crypto.randomUUID();setEmail('');setName('');setAdopt(false);
-    },'Employee created as pending. Send an invitation to their own email below.',{kind:'create',email});}}>
+    },'Employee created. No invitation has been sent yet. Send an invitation to their own email below.',{kind:'create',email});}}>
       <h2 className="text-lg font-semibold">Add employee</h2>
       <label className="block">Full name<input required maxLength={255} className={field} value={name} onChange={e=>setName(e.target.value)}/></label>
       <label className="block">Employee email<input required type="email" autoComplete="off" className={field} value={email} onChange={e=>setEmail(e.target.value)}/></label>
@@ -103,7 +110,7 @@ export function StaffPage() {
       {members.length===0&&<p className="text-gray-500">No managed employees yet. Your Owner identity is protected separately.</p>}
       {members.map(member=><article key={member.id} className="min-w-0 space-y-3 rounded-xl border border-gray-200 bg-white p-4">
         <div><h2 className="font-semibold">{member.full_name||member.email}</h2><p className="break-all text-sm text-gray-600">{member.email}</p></div>
-        <p className="text-sm">{member.employment_state} · {member.credential_state==='ready'?'Identity verified':'Waiting for employee proof'} · version {member.version}</p>
+        <p className="text-sm">{employmentLabel(member.employment_state)} · {member.credential_state==='ready'?'Identity verified':'Waiting for employee proof'} · version {member.version}</p>
         <label className="block">Current job<select className={field} value={member.template_key} disabled={busy} onChange={e=>void act(()=>staffService.edit(member,{template_key:e.target.value as StaffTemplateKey}),'Role updated. Current permissions apply to new requests.')}><option value="warehouse">Warehouse</option><option value="sales">Sales</option><option value="finance">Finance</option></select></label>
         <div className="flex flex-wrap gap-3">
           {member.employment_state!=='disabled'&&<button className={button} disabled={busy} onClick={()=>{setInvite(member);setRecovery(null);setPassword('');}}>Send invitation</button>}

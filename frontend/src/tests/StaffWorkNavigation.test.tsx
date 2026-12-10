@@ -47,7 +47,7 @@ describe('Navigation from effective staff permissions', () => {
     for (const name of [...commerceMenu, 'Team']) expect(nav().queryByRole('link', { name })).not.toBeInTheDocument();
     for (const name of ['Sales', 'Stock', 'Products']) expect(nav().getByRole('link', { name })).toBeInTheDocument();
     expect(guide().getByRole('link', { name: /View products/ })).toBeVisible();
-    expect(screen.queryByText(/add products|invite customers|review prices|review adjustments/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/add products|invite|price|review adjustments/i)).not.toBeInTheDocument();
     expect(shortcuts().queryByRole('link', { name: 'Review stock requests' })).not.toBeInTheDocument();
     expect(shortcuts().getByRole('link', { name: 'Request stock adjustment' })).toHaveAttribute('href', '/inventory/adjustments#request-stock-adjustment');
     await userEvent.click(shortcuts().getByRole('link', { name: 'View stock requests' }));

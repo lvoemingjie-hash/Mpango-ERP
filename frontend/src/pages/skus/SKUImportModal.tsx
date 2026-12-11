@@ -74,6 +74,7 @@ export function SKUImportModal({ isOpen, onClose, onSuccess }: SKUImportModalPro
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [permissionError, setPermissionError] = useState(false);
+  const [restartReason, setRestartReason] = useState<string | null>(null);
 
   // Phase data
   const [preview, setPreview] = useState<ImportPreviewResponse | null>(null);
@@ -84,35 +85,52 @@ export function SKUImportModal({ isOpen, onClose, onSuccess }: SKUImportModalPro
   const [mapping, setMapping] = useState<Record<string, string>>({});
   const [onConflict, setOnConflict] = useState<'skip' | 'fail'>('skip');
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const hasValidatedPreview = !!preview && validation?.import_id === preview.import_id
+    && validation.status === 'validated' && validation.error_rows === 0;
 
   // ---------------------------------------------------------------------------
-  // Reset state on close
+  // Reset state on restart or close
   // ---------------------------------------------------------------------------
-  const resetAndClose = useCallback(() => {
+  const resetImport = useCallback(() => {
     setStep('upload');
-    setLoading(false);
     setError(null);
     setPermissionError(false);
+    setRestartReason(null);
     setPreview(null);
     setValidation(null);
     setApplyResult(null);
     setMapping({});
     setOnConflict('skip');
+  }, []);
+
+  const resetAndClose = useCallback(() => {
+    if (loading) return;
+    resetImport();
     onClose();
-  }, [onClose]);
+  }, [loading, onClose, resetImport]);
 
   // ---------------------------------------------------------------------------
   // Error handler
   // ---------------------------------------------------------------------------
-  const handleError = useCallback((err: unknown) => {
-    const msg = normalizeApiError(err);
-    // Check for 403
-    const axErr = err as { response?: { status?: number } };
-    if (axErr.response?.status === 403) {
+  const handleError = useCallback((err: unknown, importId?: string) => {
+    type ErrorDetail = { code?: string; message?: string };
+    const { response } = err as { response?: { status?: number; data?: ErrorDetail & { detail?: ErrorDetail } } };
+    const detail = response?.data?.detail ?? response?.data;
+    if (response?.status === 403) {
       setPermissionError(true);
       setError('Your account lacks product import permission.');
+    } else if (response?.status === 409 && detail?.code === 'INVALID_STATUS') {
+      const alreadyValidated = importId && typeof detail.message === 'string'
+        && detail.message.startsWith(`Import run '${importId}' is in status 'validated',`);
+      setValidation(null);
+      setRestartReason(alreadyValidated
+        ? 'This batch was already validated. Restart the import to get a new preview.'
+        : 'This batch cannot continue in its current status. Restart the import to get a new preview.');
+    } else if (response?.status === 409 && (detail?.code === 'SKU_EXISTS' || detail?.code === 'CONFLICT_DETECTED')
+      && typeof detail.message === 'string') {
+      setError(detail.message);
     } else {
-      setError(msg);
+      setError(normalizeApiError(err));
     }
   }, []);
 
@@ -152,7 +170,7 @@ export function SKUImportModal({ isOpen, onClose, onSuccess }: SKUImportModalPro
   // Step 2: Mapping -> Validate
   // ---------------------------------------------------------------------------
   const handleValidate = useCallback(async () => {
-    if (!preview) return;
+    if (!preview || loading || hasValidatedPreview || restartReason) return;
 
     // Check that required fields are mapped
     const mappedFields = new Set(Object.values(mapping));
@@ -171,17 +189,17 @@ export function SKUImportModal({ isOpen, onClose, onSuccess }: SKUImportModalPro
       setValidation(res.data.data);
       setStep('validate');
     } catch (err) {
-      handleError(err);
+      handleError(err, preview.import_id);
     } finally {
       setLoading(false);
     }
-  }, [preview, mapping, handleError]);
+  }, [preview, loading, hasValidatedPreview, restartReason, mapping, handleError]);
 
   // ---------------------------------------------------------------------------
   // Step 3: Validate results -> Apply
   // ---------------------------------------------------------------------------
   const handleApply = useCallback(async () => {
-    if (!preview) return;
+    if (!preview || !hasValidatedPreview || restartReason || step !== 'validate' || loading) return;
 
     setLoading(true);
     setError(null);
@@ -199,16 +217,21 @@ export function SKUImportModal({ isOpen, onClose, onSuccess }: SKUImportModalPro
         onSuccess();
       }
     } catch (err) {
-      handleError(err);
+      handleError(err, preview.import_id);
     } finally {
       setLoading(false);
     }
-  }, [preview, onConflict, handleError, onSuccess]);
+  }, [preview, hasValidatedPreview, restartReason, step, loading, onConflict, handleError, onSuccess]);
 
   // ---------------------------------------------------------------------------
   // Mapping helpers
   // ---------------------------------------------------------------------------
   const updateMapping = (column: string, field: string) => {
+    if (loading || field === (mapping[column] ?? '')) return;
+    if (hasValidatedPreview) {
+      setRestartReason('Changing the mapping requires a new import. Restart and upload the CSV again.');
+    }
+    setValidation(null);
     setMapping((prev) => {
       const next = { ...prev };
       if (field === '') {
@@ -294,7 +317,9 @@ export function SKUImportModal({ isOpen, onClose, onSuccess }: SKUImportModalPro
                         </span>
                       ) : (
                         <select
+                          aria-label={`Map ${col}`}
                           value={mapping[col] || ''}
+                          disabled={loading}
                           onChange={(e) => updateMapping(col, e.target.value)}
                           className="input-field text-sm py-1"
                         >
@@ -538,13 +563,6 @@ export function SKUImportModal({ isOpen, onClose, onSuccess }: SKUImportModalPro
     apply: 'Import Results',
   };
 
-  const canProceed: Record<Step, boolean> = {
-    upload: !!preview,
-    mapping: !!preview,
-    validate: !!validation && validation.error_rows === 0,
-    apply: false,
-  };
-
   return (
     <Dialog open={isOpen} onClose={resetAndClose} className="relative z-50">
       <div className="fixed inset-0 bg-black/30" aria-hidden="true" />
@@ -555,7 +573,7 @@ export function SKUImportModal({ isOpen, onClose, onSuccess }: SKUImportModalPro
             <Dialog.Title className="text-lg font-semibold text-gray-900">
               {stepTitles[step]}
             </Dialog.Title>
-            <button onClick={resetAndClose} className="text-gray-400 hover:text-gray-500">
+            <button onClick={resetAndClose} disabled={loading} className="text-gray-400 hover:text-gray-500">
               <XMarkIcon className="h-5 w-5" />
             </button>
           </div>
@@ -607,9 +625,13 @@ export function SKUImportModal({ isOpen, onClose, onSuccess }: SKUImportModalPro
 
           {/* Generic error */}
           {error && !permissionError && (
-            <div className="rounded-md bg-red-50 p-4 mb-4">
+            <div role="alert" className="rounded-md bg-red-50 p-4 mb-4">
               <p className="text-sm text-red-700">{error}</p>
             </div>
+          )}
+
+          {restartReason && (
+            <p role="alert" className="rounded-md bg-amber-50 p-4 mb-4 text-sm text-amber-900">{restartReason}</p>
           )}
 
           {/* Step content */}
@@ -621,13 +643,13 @@ export function SKUImportModal({ isOpen, onClose, onSuccess }: SKUImportModalPro
           {/* Footer actions */}
           <div className="mt-6 flex justify-between">
             <div>
-              {step !== 'upload' && step !== 'apply' && (
+              {!restartReason && step !== 'upload' && step !== 'apply' && (
                 <button
                   type="button"
                   onClick={() => {
                     setError(null);
                     if (step === 'validate') setStep('mapping');
-                    else if (step === 'mapping') setStep('upload');
+                    else resetImport();
                   }}
                   className="btn-secondary"
                   disabled={loading}
@@ -646,18 +668,30 @@ export function SKUImportModal({ isOpen, onClose, onSuccess }: SKUImportModalPro
                 {step === 'apply' ? 'Close' : 'Cancel'}
               </button>
 
-              {step === 'mapping' && (
+              {restartReason && (
+                <button type="button" onClick={resetImport} disabled={loading} className="btn-primary">
+                  Restart import
+                </button>
+              )}
+
+              {step === 'mapping' && !restartReason && hasValidatedPreview && (
+                <button type="button" onClick={() => setStep('validate')} disabled={loading} className="btn-primary">
+                  Return to validated preview
+                </button>
+              )}
+
+              {step === 'mapping' && !restartReason && !hasValidatedPreview && (
                 <button
                   type="button"
                   onClick={handleValidate}
                   className="btn-primary"
-                  disabled={loading || !canProceed.mapping}
+                  disabled={loading || !preview}
                 >
                   {loading ? 'Validating...' : 'Validate'}
                 </button>
               )}
 
-              {step === 'validate' && validation && validation.error_rows === 0 && (
+              {step === 'validate' && hasValidatedPreview && !restartReason && (
                 <button
                   type="button"
                   onClick={handleApply}

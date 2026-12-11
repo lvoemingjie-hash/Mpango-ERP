@@ -300,6 +300,78 @@ describe('SKU Import E2E hardening', () => {
     expect(screen.getByText('Fail on duplicate')).toBeInTheDocument();
   });
 
+  it('returns to the validated preview without validating or applying again', async () => {
+    await advanceToValidateStep();
+    await userEvent.click(screen.getByRole('button', { name: 'Back' }));
+
+    expect(screen.getByText('Map Columns')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Validate' })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Return to validated preview' }));
+
+    expect(screen.getByText('Validation Results')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /apply import/i })).toBeEnabled();
+    expect(mockValidate).toHaveBeenCalledTimes(1);
+    expect(mockApply).not.toHaveBeenCalled();
+
+    mockApply.mockResolvedValueOnce(APPLY_SUCCESS_RESPONSE);
+    await userEvent.click(screen.getByRole('button', { name: /apply import/i }));
+    expect(await screen.findByRole('heading', { name: 'Import Results' })).toBeInTheDocument();
+    expect(mockApply).toHaveBeenCalledTimes(1);
+    expect(mockApply).toHaveBeenCalledWith('imp-e2e-001', 'skip');
+  });
+
+  it('requires a new import after editing a validated mapping, even if the edit is reverted', async () => {
+    await advanceToValidateStep();
+    await userEvent.click(screen.getByRole('button', { name: 'Back' }));
+    const description = screen.getByRole('combobox', { name: 'Map description' });
+    await userEvent.selectOptions(description, 'category');
+    await userEvent.selectOptions(description, 'description');
+
+    expect(screen.getByRole('alert')).toHaveTextContent(/changing the mapping requires a new import/i);
+    expect(screen.queryByRole('button', { name: /return to validated preview/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Validate' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /apply import/i })).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Restart import' }));
+    expect(screen.getByLabelText(/click to select a csv file/i)).toBeEnabled();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(mockValidate).toHaveBeenCalledTimes(1);
+    expect(mockApply).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['validated', 'This batch was already validated'],
+    ['applied', 'This batch cannot continue in its current status'],
+  ])('explains INVALID_STATUS for a %s batch without assuming that the preview is available', async (status, copy) => {
+    mockPreview.mockResolvedValueOnce(PREVIEW_RESPONSE);
+    mockValidate.mockRejectedValueOnce({ response: { status: 409, data: {
+      code: 'INVALID_STATUS',
+      message: `Import run 'imp-e2e-001' is in status '${status}', expected 'previewed' or 'needs_review'`,
+    } } });
+
+    render(<SKUImportModal {...defaultProps} />);
+    await userEvent.upload(screen.getByLabelText(/click to select a csv file/i), createFile('sku_code,name\nSKU-001,Widget'));
+    await userEvent.click(await screen.findByRole('button', { name: 'Validate' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(copy);
+    expect(screen.getByRole('button', { name: 'Restart import' })).toBeEnabled();
+    expect(screen.queryByRole('button', { name: /return to validated preview|apply import/i })).not.toBeInTheDocument();
+    expect(mockApply).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['SKU_EXISTS', "SKU code 'SKU-001' already exists"],
+    ['CONFLICT_DETECTED', "Found 1 conflicting sku_code(s) and on_conflict='fail'. No SKUs were created."],
+  ])('retains the catalog conflict message for %s', async (code, message) => {
+    await advanceToValidateStep();
+    mockApply.mockRejectedValueOnce({ response: { status: 409, data: { code, message } } });
+    await userEvent.click(screen.getByRole('button', { name: /apply import/i }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(message);
+    expect(screen.queryByRole('button', { name: 'Restart import' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /apply import/i })).toBeEnabled();
+  });
+
   it('hides conflict strategy and blocks apply when validation has errors', async () => {
     mockPreview.mockResolvedValueOnce(PREVIEW_RESPONSE);
     mockValidate.mockResolvedValueOnce(VALIDATE_ERROR_RESPONSE);

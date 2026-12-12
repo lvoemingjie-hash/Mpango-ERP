@@ -42,12 +42,15 @@ authorized).
 """
 from __future__ import annotations
 
+from collections.abc import Iterable
 from decimal import Decimal
+from uuid import UUID
 
 from fastapi import HTTPException, status
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from models.catalog_product import CatalogProduct
 from models.sku import SKU
 
 CODE_REPRICE_REQUIRED = "SKU_PACKAGE_QUANTITY_REPRICE_REQUIRED"
@@ -62,7 +65,7 @@ def _conflict(code: str, message: str) -> HTTPException:
     )
 
 
-async def lock_sku_row(db: AsyncSession, *, sku_id) -> SKU | None:
+async def lock_sku_row(db: AsyncSession, *, sku_id, include_deleted: bool = False) -> SKU | None:
     """Acquire the shared ``skus`` row lock and return the FRESHEST LIVE row.
 
     ``SELECT ... FOR UPDATE`` with ``populate_existing``: the row lock makes
@@ -72,18 +75,42 @@ async def lock_sku_row(db: AsyncSession, *, sku_id) -> SKU | None:
     the committed state as of lock acquisition — a stale pre-lock object is
     overwritten here, so the change decision and the write always act on the
     locked-fresh ``package_quantity``. R2-R1: soft-deleted rows are excluded
-    from the lock query itself, so ``None`` means "missing OR soft-deleted
+    by default, so ``None`` means "missing OR soft-deleted
     as of lock acquisition" — a concurrently retired SKU fails closed with
     the structured Not Found semantics and zero business writes, never
-    against a dead row.
+    against a dead row. Historical inventory commands can opt in to locking
+    a retired SKU to finish an existing obligation.
     """
-    result = await db.execute(
-        select(SKU)
-        .where(SKU.id == sku_id, SKU.is_deleted.is_(False))
-        .execution_options(populate_existing=True)
-        .with_for_update()
-    )
+    statement = select(SKU).where(SKU.id == sku_id)
+    if not include_deleted:
+        statement = statement.where(SKU.is_deleted.is_(False))
+    result = await db.execute(statement.execution_options(populate_existing=True).with_for_update())
     return result.scalar_one_or_none()
+
+
+async def lock_sku_catalog_rows(
+    db: AsyncSession, sku_ids: Iterable[UUID], *, include_deleted: bool = False,
+) -> tuple[dict[UUID, SKU], dict[UUID, CatalogProduct]]:
+    """Lock the complete SKU set first, then the complete product set."""
+    skus = {}
+    for sku_id in sorted(set(sku_ids)):
+        sku = await lock_sku_row(db, sku_id=sku_id, include_deleted=include_deleted)
+        if sku is not None:
+            skus[sku_id] = sku
+    if not skus:
+        return {}, {}
+
+    # Product updates conflict with NO KEY UPDATE; foreign-key checks for
+    # a new sellable unit or image can still take KEY SHARE.
+    product_ids = {sku.catalog_product_id for sku in skus.values()}
+    products = (await db.scalars(
+        select(CatalogProduct)
+        .where(CatalogProduct.id.in_(product_ids))
+        .order_by(CatalogProduct.id)
+        .with_for_update(of=CatalogProduct, key_share=True)
+        .execution_options(populate_existing=True)
+    )).all()
+    return skus, {product.id: product for product in products}
 
 
 async def lock_product_sku_rows(db: AsyncSession, *, product_id) -> list[SKU]:

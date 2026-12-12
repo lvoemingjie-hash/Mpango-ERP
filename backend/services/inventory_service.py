@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Mapping
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 
@@ -12,9 +13,9 @@ from core.exceptions import InventoryShortageError
 from models.inventory_movement import InventoryMovement, MovementType
 from models.inventory_reservation import InventoryReservation
 from models.inventory_stock import InventoryStock
-from models.catalog_product import CatalogProduct
 from models.sku import SKU
 from repositories.inventory_repository import InventoryRepository
+from services.package_identity import lock_sku_catalog_rows
 
 
 def _manual_quantity_cents(value, *, allow_zero: bool = False) -> int:
@@ -110,34 +111,40 @@ class InventoryService:
         sku_code: str,
         require_active: bool = False,
     ) -> InventoryStock:
-        statement = (
-            select(InventoryStock)
-            .join(SKU, SKU.id == InventoryStock.sku_id)
-            .join(CatalogProduct, CatalogProduct.id == SKU.catalog_product_id)
-            .where(InventoryStock.sku_id == sku_id)
-            .where(InventoryStock.is_deleted.is_(False))
-            .where(SKU.sku_code == sku_code)
-            .with_for_update()
-            .execution_options(populate_existing=True)
+        stocks = await self.lock_stocks(
+            db, {sku_id: sku_code}, require_active=require_active,
         )
-        if require_active:
-            statement = statement.where(
-                SKU.is_active.is_(True),
-                SKU.is_deleted.is_(False),
-                CatalogProduct.is_active.is_(True),
-                CatalogProduct.is_deleted.is_(False),
-            )
-        result = await db.execute(statement)
-        stock = result.scalar_one_or_none()
-        if stock is None:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail={
-                    "code": "SELLABLE_UNIT_UNAVAILABLE",
-                    "message": f"Active sellable unit '{sku_code}' with matching identity was not found",
-                },
-            )
-        return stock
+        return stocks[sku_id]
+
+    async def lock_stocks(
+        self, db: AsyncSession, sku_codes: Mapping[uuid.UUID, str], *, require_active: bool = False,
+    ) -> dict[uuid.UUID, InventoryStock]:
+        """Prelock SKUs, their products, then stock rows in stable UUID order."""
+        if not sku_codes:
+            return {}
+        skus, products = await lock_sku_catalog_rows(db, sku_codes, include_deleted=not require_active)
+        rows = (await db.scalars(
+            select(InventoryStock)
+            .where(InventoryStock.sku_id.in_(skus), InventoryStock.is_deleted.is_(False))
+            .order_by(InventoryStock.sku_id)
+            .with_for_update(of=InventoryStock)
+            .execution_options(populate_existing=True)
+        )).all()
+        stocks = {row.sku_id: row for row in rows}
+        for sku_id, sku_code in sorted(sku_codes.items()):
+            sku = skus.get(sku_id)
+            product = products.get(sku.catalog_product_id) if sku else None
+            if (not sku or sku.sku_code != sku_code or not product or sku_id not in stocks
+                    or (require_active and (not sku.is_active or sku.is_deleted
+                                            or not product.is_active or product.is_deleted))):
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail={
+                        "code": "SELLABLE_UNIT_UNAVAILABLE",
+                        "message": f"Active sellable unit '{sku_code}' with matching identity was not found",
+                    },
+                )
+        return stocks
 
     async def reserve_on_confirm(
         self,

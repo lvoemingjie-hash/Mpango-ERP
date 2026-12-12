@@ -29,13 +29,10 @@ Frozen business decisions implemented here:
 Transaction ownership: the caller (HTTP tenant middleware or test harness)
 owns the transaction; every command here runs inside it and never commits.
 
-Lock order (see order-state-r1/LOCK-ORDER.md): the order row is always
-locked FIRST; every distinct stock row is then locked in ONE global order
-— sorted by sku_id (UUID), deduplicated — BEFORE any inventory write
-(``_prelock_stocks`` for item-derived references in confirm/fulfill/
-return). Cancel derives its stock set from the order's ACTIVE
-RESERVATIONS (``_prelock_reservation_stocks``), locked by
-reservation.sku_id in the same global sorted order, and only then locks
+Lock order: lock the order (and accepted proposal, if any) first. Before
+inventory writes, lock all SKUs by UUID, then all products by UUID, then
+all stock rows by SKU UUID. Confirm, fulfill and return derive that set
+from order items. Cancel derives it from ACTIVE RESERVATIONS, then locks
 the owned reservation rows FOR UPDATE ordered by (sku_code, id) — the
 historical cancel inverse order (reservations before stocks) is closed.
 A legacy DRAFT order (no active reservations) cancels as a pure status
@@ -178,10 +175,8 @@ class OrderCommandService:
                 )
         stocks = await self._prelock_stocks(items, require_active=True)
 
-        # Existing inventory queries lock joined SKU rows as well. Acquire
-        # that sorted lock set before refreshing quote inputs, avoiding a
-        # SKU -> stock / stock -> SKU cycle with cancel. No economic writes
-        # occur until both stock eligibility and quote consent pass.
+        # Quote refresh reuses the SKU and product locks already held.
+        # Stock eligibility and quote consent both precede economic writes.
         from services.order_creation_service import validate_draft_for_confirmation
         await validate_draft_for_confirmation(self.db, order)
 
@@ -233,8 +228,7 @@ class OrderCommandService:
         # F3: the cancel stock set derives from the order's ACTIVE
         # RESERVATIONS, never from order.items — legacy DRAFT orders (no
         # reservations) cancel cleanly, and legacy orders WITH reservations
-        # release exactly what was reserved, pre-locked by
-        # reservation.sku_id in the global sorted order.
+        # release exactly what was reserved, using the shared inventory lock order.
         stocks = await self._prelock_reservation_stocks(order)
 
         released = await self._release_reservations(order, stocks)
@@ -341,8 +335,8 @@ class OrderCommandService:
         *,
         updated_by: Optional[str] = None,
     ) -> OrderCommandResult:
-        """Fulfill a PAID order: pre-lock ALL stocks (deduped, sorted
-        sku_id) BEFORE any inventory write, then consume reservations,
+        """Fulfill a PAID order: prelock the inventory set before any
+        inventory write, then consume reservations,
         deduct stock, journal movements, set FULFILLED."""
         from services.inventory_service import InventoryService
 
@@ -392,8 +386,8 @@ class OrderCommandService:
         *,
         updated_by: Optional[str] = None,
     ) -> OrderCommandResult:
-        """Return a FULFILLED order: ledger reversal first, pre-lock ALL
-        stocks (deduped, sorted sku_id) BEFORE any inventory write, restock,
+        """Return a FULFILLED order: ledger reversal first, prelock the
+        inventory set before any inventory write, restock,
         journal movements, set RETURNED."""
         from services.inventory_service import InventoryService
 
@@ -502,10 +496,7 @@ class OrderCommandService:
         return OrderCommandResult(order=order)
 
     async def _prelock_reservation_stocks(self, order: Order) -> dict:
-        """F3 cancel discipline: lock stocks keyed by the order's ACTIVE
-        reservations (sorted by reservation.sku_id — the same global
-        sorted-sku_id order). A legacy order with no reservations yields an
-        empty dict (pure status cancel)."""
+        """Prelock the inventory set from the order's active reservations."""
         from services.inventory_service import InventoryService
 
         inventory = InventoryService()
@@ -515,37 +506,17 @@ class OrderCommandService:
             .where(InventoryReservation.status == "reserved")
             .where(InventoryReservation.is_deleted.is_(False))
         )).all()
-        codes_by_id = {row[0]: row[1] for row in codes}
-
-        stocks: dict = {}
-        for sku_id in sorted(codes_by_id):
-            stocks[sku_id] = await inventory._locked_stock_by_sku_id(
-                self.db,
-                sku_id=sku_id,
-                sku_code=codes_by_id[sku_id],
-            )
-        return stocks
+        return await inventory.lock_stocks(self.db, dict(codes))
 
     async def _prelock_stocks(self, items, *, require_active: bool = False) -> dict:
-        """Lock EVERY distinct stock row in ONE global order (sorted
-        sku_id) BEFORE any inventory write; returns the locked stocks.
-
-        Shared by confirm/cancel/fulfill/return — the single lock-order
-        strategy of the command layer.
-        """
+        """Prelock the complete inventory set from the order's items."""
         from services.inventory_service import InventoryService
 
         inventory = InventoryService()
-        stocks = {}
-        for sku_id in sorted({str(i.sellable_unit_id) for i in items}):
-            item = next(i for i in items if str(i.sellable_unit_id) == sku_id)
-            stocks[uuid.UUID(sku_id)] = await inventory._locked_stock_by_sku_id(
-                self.db,
-                sku_id=uuid.UUID(sku_id),
-                sku_code=item.sku_code,
-                require_active=require_active,
-            )
-        return stocks
+        sku_codes = {}
+        for item in items:
+            sku_codes.setdefault(uuid.UUID(str(item.sellable_unit_id)), item.sku_code)
+        return await inventory.lock_stocks(self.db, sku_codes, require_active=require_active)
 
     # ------------------------------------------------------------------
     # Internals — the single write point and shared discipline

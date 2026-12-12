@@ -8,11 +8,17 @@ from pathlib import Path
 import threading
 import uuid
 
+from fastapi import HTTPException
 import pytest
 from sqlalchemy import event, text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
+from schemas.catalog import CatalogProductUpdate
+from services.catalog_product_service import CatalogProductService
+from services.order_command_service import OrderCommandService
+from services.order_creation_service import submit_draft
+from services.pricing_quote_service import build_quote, sign_quote
 from tests.s1_pricing_quote.test_http import headers, preview, facts
 from tests.s1_pricing_quote.test_migration import (
     upgrade, register, predecessor_bootstrap, catalog,
@@ -402,3 +408,183 @@ async def test_shared_metadata_with_local_unit_fields_preserved(r1_client, world
     async with world['session']() as db:
         row = (await db.execute(text('SELECT name,unit,display_label,package_quantity FROM skus'))).one()
         assert row == ('Renamed', 'Crate', 'Twelve', Decimal('15'))
+
+
+async def _interleave(world, leader, follower, *, waiting_sql):
+    """Run both commands in distinct transactions and observe a real waiter."""
+    async with world["session"]() as first, world["session"]() as second, world["session"]() as observer:
+        first_pid = await first.scalar(text("SELECT pg_backend_pid()"))
+        second_pid = await second.scalar(text("SELECT pg_backend_pid()"))
+        assert first_pid != second_pid
+        lead_result = await leader(first)
+        waiting = asyncio.create_task(follower(second))
+        try:
+            async with asyncio.timeout(8):
+                while True:
+                    blockers = await observer.scalar(
+                        text("SELECT pg_blocking_pids(:pid)"), {"pid": second_pid}
+                    )
+                    if first_pid in blockers:
+                        break
+                    if waiting.done():
+                        pytest.fail(f"follower finished before the lock wait: {waiting.result()}")
+                    await asyncio.sleep(0.01)
+                await observer.execute(text("SELECT pg_stat_clear_snapshot()"))
+                blocked_query = await observer.scalar(
+                    text("SELECT query FROM pg_stat_activity WHERE pid=:pid"), {"pid": second_pid}
+                )
+                assert waiting_sql in blocked_query
+                assert not await observer.scalar(
+                    text("SELECT pg_blocking_pids(:pid)"), {"pid": first_pid}
+                )
+            print(f"lock-wait follower={second_pid} leader={first_pid} on {waiting_sql}")
+            await first.commit()
+            follow_result = await asyncio.wait_for(waiting, 8)
+            await second.commit()
+            return lead_result, follow_result
+        finally:
+            if not waiting.done():
+                waiting.cancel()
+                await asyncio.gather(waiting, return_exceptions=True)
+
+
+async def _prepare_draft(world, items):
+    intent = {
+        "wholesaler_id": world["wid"],
+        "retailer_id": world["rid"],
+        "actor_id": world["actor"],
+        "operation": "merchant-create",
+        "items": items,
+    }
+    async with world["session"]() as db:
+        quote = await build_quote(db, **intent)
+    token = sign_quote(quote)
+
+    async def create(db):
+        order, replayed = await submit_draft(
+            db, **intent, notes="Inventory lock order", quote_token=token, idempotency_key=uuid.uuid4().hex,
+        )
+        assert not replayed
+        return order.id
+
+    return create
+
+
+async def _facts(db):
+    counts = (await db.execute(text(
+        "SELECT (SELECT count(*) FROM orders), (SELECT count(*) FROM inventory_reservations), "
+        "(SELECT count(*) FROM inventory_movements), (SELECT count(*) FROM payments), "
+        "(SELECT count(*) FROM ledger_entries)"
+    ))).one()
+    return tuple(counts)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("first_order", ["left", "right"])
+async def test_confirm_interleaved_skus_lock_products_in_one_order(world, first_order):
+    left_product, right_product = uuid.UUID(int=101), uuid.UUID(int=102)
+    a1, b1, b2, a2 = (uuid.UUID(int=i) for i in range(1, 5))
+    async with world["session"]() as db:
+        for pid, name in ((left_product, "A"), (right_product, "B")):
+            await db.execute(text("INSERT INTO catalog_products(id,name) VALUES (:id,:name)"),
+                             {"id": pid, "name": name})
+        for sku_id, product, code, unit, pack in (
+            (a1, left_product, "A-1", "box", 12),
+            (b1, right_product, "B-1", "box", 6),
+            (b2, right_product, "B-2", "bottle", 1),
+            (a2, left_product, "A-2", "bottle", 1),
+        ):
+            await db.execute(text(
+                "INSERT INTO skus(id,catalog_product_id,sku_code,name,unit,package_quantity,base_price) "
+                "VALUES (:id,:pid,:code,:code,:unit,:pack,10)"
+            ), {"id": sku_id, "pid": product, "code": code, "unit": unit, "pack": pack})
+            await db.execute(text("INSERT INTO inventory_stocks(sku_id,quantity_on_hand) VALUES (:id,3)"),
+                             {"id": sku_id})
+        await db.commit()
+
+    async def draft(ids):
+        create = await _prepare_draft(world, [
+            {"sellable_unit_id": str(sku_id), "quantity": 1} for sku_id in ids
+        ])
+        async with world["session"]() as db, db.begin():
+            return await create(db)
+
+    # Original counterexample: ascending SKU order produces A→B and B→A.
+    left = await draft([b2, a1])
+    right = await draft([a2, b1])
+
+    def confirm(order_id):
+        async def command(db):
+            result = await OrderCommandService(db).confirm_order(order_id, updated_by=world["actor"])
+            return result.order.status.value
+        return command
+
+    leading, following = (left, right) if first_order == "left" else (right, left)
+    assert await _interleave(world, confirm(leading), confirm(following),
+                             waiting_sql="FOR NO KEY UPDATE OF catalog_products") == ("confirmed", "confirmed")
+    async with world["session"]() as db:
+        assert await _facts(db) == (2, 4, 0, 0, 0)
+        stock = (await db.execute(text(
+            "SELECT quantity_on_hand,quantity_reserved FROM inventory_stocks "
+            "WHERE sku_id IN (:a1,:a2,:b1,:b2) ORDER BY sku_id"
+        ), {"a1": a1, "a2": a2, "b1": b1, "b2": b2})).all()
+        assert stock == [(3, 1)] * 4
+        reservations = (await db.execute(text(
+            "SELECT order_id,sku_id,quantity,status FROM inventory_reservations"
+        ))).all()
+        assert set(reservations) == {
+            (left, a1, 1, "reserved"), (left, b2, 1, "reserved"),
+            (right, b1, 1, "reserved"), (right, a2, 1, "reserved"),
+        }
+    print(f"confirm-first={first_order}: 2 confirmed, 4 owned reservations, no movements")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("operation", ["draft", "confirm"])
+@pytest.mark.parametrize("first", ["order", "disable"])
+async def test_order_and_catalog_disable_see_serial_state(world, operation, first):
+    async def disable(db):
+        result = await CatalogProductService().update_product(
+            db, product_id=world["product"], request=CatalogProductUpdate(is_active=False),
+            actor_id=world["actor"],
+        )
+        assert not result.is_active
+        return "disabled"
+
+    create = await _prepare_draft(world, [{"sellable_unit_id": world["sku"], "quantity": 2}])
+    if operation == "confirm":
+        async with world["session"]() as db, db.begin():
+            draft_id = await create(db)
+
+    async def order(db):
+        try:
+            if operation == "draft":
+                await create(db)
+                return "draft"
+            result = await OrderCommandService(db).confirm_order(draft_id, updated_by=world["actor"])
+            return result.order.status.value
+        except HTTPException as error:
+            assert error.status_code == 409 and error.detail["code"] == "SELLABLE_UNIT_UNAVAILABLE"
+            await db.rollback()
+            return error.detail["code"]
+
+    if first == "order":
+        expected_status = "draft" if operation == "draft" else "confirmed"
+        assert await _interleave(world, order, disable, waiting_sql="UPDATE catalog_products") == (
+            expected_status, "disabled",
+        )
+    else:
+        expected_status = "draft" if operation == "confirm" else None
+        assert await _interleave(world, disable, order, waiting_sql="FOR NO KEY UPDATE OF catalog_products") == (
+            "disabled", "SELLABLE_UNIT_UNAVAILABLE",
+        )
+
+    reserved = 2 if expected_status == "confirmed" else 0
+    async with world["session"]() as db:
+        assert (await db.execute(text("SELECT quantity_on_hand,quantity_reserved FROM inventory_stocks"))).one() == (
+            100, reserved,
+        )
+        assert await db.scalar(text("SELECT status::text FROM orders")) == expected_status
+        assert await db.scalar(text("SELECT is_active FROM catalog_products")) is False
+        assert await _facts(db) == (int(expected_status is not None), int(reserved > 0), 0, 0, 0)
+    print(f"{operation}-first={first}: final-status={expected_status}, reserved={reserved}, no movements")

@@ -18,7 +18,7 @@ from fastapi import HTTPException
 from sqlalchemy import select, text
 
 from models.sku import SKU
-from services.package_identity import lock_sku_row
+from services.package_identity import lock_sku_catalog_rows, lock_sku_row
 
 PURPOSE = 'mpango.s1.quote.v1'
 QUOTE_SECONDS = 900
@@ -162,11 +162,13 @@ async def build_quote(db, *, wholesaler_id, retailer_id, actor_id, operation,
         selections.append((sku.id, item['quantity']))
     if len({sid for sid, _ in selections}) != len(selections):
         refuse('QUOTE_DUPLICATE_LINE', 'A sellable unit may occur only once', status=422)
+    if lock:
+        skus, products = await lock_sku_catalog_rows(db, (sid for sid, _ in selections))
     lines = []
     for sid, quantity in sorted(selections, key=lambda pair: str(pair[0])):
         if type(quantity) is not int or not 1 <= quantity <= 10000:
             refuse('INVALID_QUANTITY', 'Quantity must be a bounded integer', status=422)
-        sku = await lock_sku_row(db, sku_id=sid) if lock else (
+        sku = skus.get(sid) if lock else (
             await db.execute(select(SKU).where(SKU.id == sid, SKU.is_deleted.is_(False))
                              .execution_options(populate_existing=True))).scalar_one_or_none()
         if sku is None or not sku.is_active or not sku.unit or not sku.unit.strip():
@@ -174,10 +176,13 @@ async def build_quote(db, *, wholesaler_id, retailer_id, actor_id, operation,
         if (not sku.package_quantity.is_finite() or sku.package_quantity <= 0
                 or sku.package_quantity != sku.package_quantity.quantize(Decimal('0.001'))):
             refuse('SELLABLE_UNIT_UNAVAILABLE', 'A verified finite package definition is required')
-        product = (await db.execute(select(CatalogProduct).where(
-            CatalogProduct.id == sku.catalog_product_id, CatalogProduct.is_deleted.is_(False),
-            CatalogProduct.is_active.is_(True)))).scalar_one_or_none()
-        if product is None:
+        if lock:
+            product = products.get(sku.catalog_product_id)
+        else:
+            product = (await db.execute(select(CatalogProduct).where(
+                CatalogProduct.id == sku.catalog_product_id, CatalogProduct.is_deleted.is_(False),
+                CatalogProduct.is_active.is_(True)))).scalar_one_or_none()
+        if product is None or product.is_deleted or not product.is_active:
             refuse('SELLABLE_UNIT_UNAVAILABLE', 'The product is unavailable')
         override = (await db.execute(text(
             'SELECT price FROM retailer_prices WHERE sku_id=:sid AND retailer_id=:rid '

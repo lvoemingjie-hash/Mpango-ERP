@@ -5,6 +5,8 @@ import uuid
 import pytest
 from sqlalchemy import text
 
+from tests.s1_pricing_quote.conftest import world as other_world
+
 pytestmark = pytest.mark.asyncio
 
 
@@ -235,21 +237,40 @@ async def test_quote_cannot_move_to_another_authorized_customer(r1_client, world
     assert await facts(world) == before
 
 
-async def test_wrong_tenant_and_current_rbac_revoke_before_replay(r1_client, world):
-    from core.security import create_contextual_token
+async def test_wrong_tenant_and_current_rbac_revoke_before_replay(r1_client, world, other_world):
     quote = await preview(r1_client, world)
     key = str(uuid.uuid4())
     first = await submit(r1_client, world, quote, key=key)
     assert first.status_code == 201
-    # A genuine signed JWT with a different tenant must not read the durable result.
-    foreign = create_contextual_token(world['actor'], ['admin'], str(uuid.uuid4()), world['schema'])
-    denied = await submit(r1_client, {**world, 'token': foreign}, quote, key=key)
+    replay = await submit(r1_client, world, quote, key=key)
+    assert replay.status_code == 201 and replay.json()['data']['id'] == first.json()['data']['id']
+
+    async def snapshot(tenant):
+        async with tenant['session']() as db:
+            amounts = (await db.execute(text('''
+                SELECT (SELECT sum(total_amount) FROM orders), (SELECT sum(subtotal) FROM order_items),
+                       (SELECT sum(quantity_reserved) FROM inventory_stocks),
+                       (SELECT count(*) FROM inventory_movements), outstanding_balance
+                FROM public.wholesaler_retailer_bindings WHERE wholesaler_id=:wid AND retailer_id=:rid
+            '''), {'wid': uuid.UUID(tenant['wid']), 'rid': uuid.UUID(tenant['rid'])})).one()
+        return await facts(tenant), amounts
+
+    # Both fixtures mint using their own current users.credential_epoch. Prove
+    # the foreign token works in its own tenant before replaying the original body.
+    assert world['wid'] != other_world['wid']
+    await preview(r1_client, other_world)
+    before, other_before = await snapshot(world), await snapshot(other_world)
+    denied = await submit(r1_client, {**world, 'token': other_world['token']}, quote, key=key)
     assert denied.status_code in (401, 403), 'S1_CROSS_TENANT_REPLAY_NO_RESULT'
+    assert denied.json()['code'] == 'RETAILER_NOT_BOUND'
+    assert await snapshot(world) == before and await snapshot(other_world) == other_before
     async with world['session']() as db:
-        await db.execute(text('DELETE FROM user_roles WHERE user_id=:id'), {'id': uuid.UUID(world['actor'])})
+        revoked = await db.execute(text('DELETE FROM user_roles WHERE user_id=:id'), {'id': uuid.UUID(world['actor'])})
+        assert revoked.rowcount > 0
         await db.commit()
     denied = await submit(r1_client, world, quote, key=key)
     assert denied.status_code == 403, 'S1_CURRENT_RBAC_REVOKE_NOT_CACHED'
+    assert await snapshot(world) == before and await snapshot(other_world) == other_before
 
 
 async def test_opposing_prices_same_total_requires_real_http_consent(r1_client, world):

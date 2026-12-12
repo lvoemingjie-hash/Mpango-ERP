@@ -15,7 +15,10 @@ from tests.order_state_r2.test_migration_c3 import (
     _engine, _grant_product_minimum, _run_in_fresh_loop,
 )
 
-BASE = os.environ['S1_FROZEN_BASE']
+def _frozen_base() -> str:
+    """Frozen-base commit, read at use time: ordinary collection must not
+    require the dedicated-migration environment."""
+    return os.environ['S1_FROZEN_BASE']
 BACKEND = Path(__file__).resolve().parents[2]
 
 
@@ -38,7 +41,7 @@ def upgrade(url, revision):
 
 
 def predecessor_bootstrap():
-    raw = subprocess.check_output(['git', 'show', BASE + ':backend/scripts/bootstrap_tenant_schema.py'], cwd=BACKEND)
+    raw = subprocess.check_output(['git', 'show', _frozen_base() + ':backend/scripts/bootstrap_tenant_schema.py'], cwd=BACKEND)
     module = types.ModuleType('s1_original_039_bootstrap')
     module.__file__ = str(BACKEND / 'scripts/bootstrap_tenant_schema.py')
     exec(compile(raw, module.__file__, 'exec'), module.__dict__)

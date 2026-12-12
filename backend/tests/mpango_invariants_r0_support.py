@@ -55,7 +55,7 @@ from database.session import AsyncSessionLocal, async_engine
 LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
 # This fixture upgrades the current task database to head. Historical 044
 # coverage uses a separate database in the migration contract tests.
-BASELINE_MIGRATION_HEAD = "047_owner_opening_stock"
+BASELINE_MIGRATION_HEAD = "048_pack_inventory"
 SUPERVISE_TIMEOUT_S = 30.0
 
 CONTAINER_ENV_VAR = "MPANGO_INVARIANTS_R0_PG_CONTAINER"

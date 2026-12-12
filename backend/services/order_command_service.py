@@ -619,8 +619,9 @@ class OrderCommandService:
     async def _release_reservations(
         self, order: Order, stocks: dict
     ) -> list[InventoryReservation]:
-        """Release the order's own active reservations using the ALREADY
-        pre-locked stock rows (no inline locking here)."""
+        """Release owned reservations, then reuse loose stock under the same locks."""
+        from services.pack_inventory import reallocate_released_bottles
+
         result = await self.db.execute(
             select(InventoryReservation)
             .where(InventoryReservation.order_id == order.id)
@@ -643,6 +644,9 @@ class OrderCommandService:
             stock.quantity_reserved = stock.quantity_reserved - backed
             reservation.status = "released"
         await self.db.flush()
+        await reallocate_released_bottles(self.db, stocks, {
+            row.sku_id for row in reservations if row.quantity > row.pending_split
+        })
         return reservations
 
     async def _open_credit_hold(self, order: Order, updated_by: Optional[str], *, actor: uuid.UUID) -> Decimal:

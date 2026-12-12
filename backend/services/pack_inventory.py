@@ -5,8 +5,9 @@ from math import ceil
 from uuid import UUID
 
 from fastapi import HTTPException
-from sqlalchemy import select, text
+from sqlalchemy import func, select, text
 
+from models.inventory_reservation import InventoryReservation
 from models.inventory_stock import InventoryStock
 from services.package_identity import lock_sku_catalog_rows
 
@@ -125,6 +126,48 @@ async def pack_stocks(db, groups, stocks=None):
         view.check()
         by_group[group.id] = view
     return {sku_id: by_group[group.id] for sku_id, group in groups.items()}
+
+
+async def reallocate_released_bottles(db, stocks, released_skus):
+    """Called after release is flushed and all group stocks are locked. Never lock peer orders."""
+    groups = await find_groups(db, released_skus)
+    for sku_id in sorted(released_skus.intersection(groups)):
+        group = groups[sku_id]
+        if sku_id != group.bottle_sku_id:
+            continue
+        bottles = stocks[sku_id]
+        active = (
+            InventoryReservation.sku_id == sku_id,
+            InventoryReservation.status == "reserved",
+            InventoryReservation.is_deleted.is_(False),
+        )
+        waiting = (await db.scalars(
+            select(InventoryReservation)
+            .where(*active, InventoryReservation.pending_split > 0)
+            .order_by(InventoryReservation.id)
+            .with_for_update(of=InventoryReservation)
+            .execution_options(populate_existing=True)
+        )).all()
+        if not waiting:
+            continue
+        backed = await db.scalar(select(func.sum(
+            InventoryReservation.quantity - InventoryReservation.pending_split
+        )).where(*active))
+        if backed != bottles.quantity_reserved:
+            raise pack_refusal("RESERVATION_AGGREGATE_MISMATCH", "Loose stock does not match active reservations")
+
+        # Sealed commitments are derived from total pending, never from individual pick plans.
+        view = PackStock(group, stocks[group.case_sku_id], bottles, sum(row.pending_split for row in waiting))
+        view.check()
+        for row in waiting:
+            allocated = min(row.pending_split, bottles.quantity_on_hand - bottles.quantity_reserved)
+            if not allocated:
+                break
+            row.pending_split -= allocated
+            bottles.quantity_reserved += allocated
+            view.pending -= allocated
+        view.check()
+        await db.flush()
 
 
 def require_pack_capacity(pack_by_sku, quantities, *, code, status_code):

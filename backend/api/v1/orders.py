@@ -19,6 +19,7 @@ from uuid import UUID
 from decimal import Decimal
 from fastapi import APIRouter, Depends, Header, HTTPException, status, Query
 from fastapi import Request
+from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -69,6 +70,7 @@ router = APIRouter()
 from schemas.pricing_quote import QuoteRequest
 from services.pricing_quote_service import build_quote, quote_view
 from services.order_creation_service import assert_binding, submit_draft
+from services.pack_operations import order_split_plan, split_order_cases
 
 
 async def _supplier_binding_active(db: AsyncSession, ws_uuid, rt_uuid) -> bool:
@@ -587,6 +589,43 @@ async def pay_order(
         message="Payment replayed" if result.replayed else "Payment recorded and order updated",
         timestamp=datetime.utcnow(),
     )
+
+class PackSplitLine(BaseModel):
+    group_id: UUID
+    cases_opened: int = Field(strict=True, gt=0)
+
+
+class PackSplitPlan(BaseModel):
+    splits: list[PackSplitLine] = Field(min_length=1, max_length=100)
+
+
+@router.get("/{order_id}/pack-split")
+async def get_order_pack_split(
+    order_id: UUID,
+    token: TokenPayload = Depends(RequirePermission("orders:ship")),
+    db: AsyncSession = Depends(get_tenant_db_session),
+):
+    order = await get_order_by_id(db, str(order_id))
+    if order is None or str(order.wholesaler_id) != str(token.tenant_id):
+        raise HTTPException(status_code=404, detail={"code": "ORDER_NOT_FOUND", "message": "Order not found"})
+    return {"success": True, "data": await order_split_plan(db, order_id)}
+
+
+@router.post("/{order_id}/pack-split")
+async def post_order_pack_split(
+    order_id: UUID, body: PackSplitPlan,
+    token: TokenPayload = Depends(RequirePermission("orders:ship")),
+    db: AsyncSession = Depends(get_tenant_db_session),
+):
+    expected = {line.group_id: line.cases_opened for line in body.splits}
+    if len(expected) != len(body.splits):
+        raise HTTPException(status_code=422, detail={"code": "PACK_SPLIT_DUPLICATE_GROUP",
+                                                    "message": "Record each pack group only once"})
+    order = await get_order_by_id(db, str(order_id))
+    if order is None or str(order.wholesaler_id) != str(token.tenant_id):
+        raise HTTPException(status_code=404, detail={"code": "ORDER_NOT_FOUND", "message": "Order not found"})
+    return {"success": True, "data": await split_order_cases(db, order_id, UUID(token.user_id), expected)}
+
 
 @router.post("/{order_id}/fulfill", response_model=OrderActionResponse, status_code=status.HTTP_200_OK)
 async def fulfill_order(

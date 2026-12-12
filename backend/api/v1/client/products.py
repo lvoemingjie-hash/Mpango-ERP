@@ -66,7 +66,8 @@ async def _catalog_currency(db, wholesaler_id):
 
 def _unit_option(row, currency=None) -> ClientSellableUnitOption:
     qty = Decimal(str(row.quantity_on_hand))
-    in_stock = qty > 0
+    orderable = getattr(row, 'orderable_quantity', None)
+    in_stock = (qty if orderable is None else orderable) > 0
     sell_price, origin, reason = effective_price(row.base_price, row.sell_price)
     if not currency:
         reason = 'TENANT_CURRENCY_UNRESOLVED'
@@ -89,7 +90,9 @@ def _unit_option(row, currency=None) -> ClientSellableUnitOption:
         currency=currency, price_source=origin, unorderable_reason=reason,
         display_label=row.display_label or row.unit, pricing_revision=row.pricing_revision,
         in_stock=in_stock,
-        stock_level=compute_stock_level(qty),
+        stock_level=compute_stock_level(qty if orderable is None else orderable),
+        available_after_opening_case=(in_stock and orderable is not None
+                                      and qty <= getattr(row, 'quantity_reserved', 0)),
         can_order=in_stock and has_price,
     )
 
@@ -132,6 +135,8 @@ _UNIT_SELECT = """
         s.package_quantity,
         s.base_price, s.display_label, s.pricing_revision,
         COALESCE(i.quantity_on_hand, 0) AS quantity_on_hand,
+        COALESCE(i.quantity_reserved, 0) AS quantity_reserved,
+        pack.orderable_quantity,
         rp.price AS sell_price
     FROM catalog_products p
     LEFT JOIN catalog_product_images pi ON pi.product_id = p.id
@@ -141,6 +146,7 @@ _UNIT_SELECT = """
         AND s.is_deleted IS NOT TRUE
     LEFT JOIN inventory_stocks i
         ON i.sku_id = s.id AND i.is_deleted IS NOT TRUE
+    LEFT JOIN inventory_pack_capacity pack ON pack.sku_id = s.id
     LEFT JOIN retailer_prices rp
         ON rp.sku_id = s.id
         AND rp.retailer_id = :retailer_id

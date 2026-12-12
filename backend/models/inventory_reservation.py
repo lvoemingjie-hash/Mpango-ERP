@@ -29,6 +29,8 @@ class InventoryReservation(BaseModel):
             postgresql_where=text("status = 'reserved'"),
         ),
         CheckConstraint("quantity > 0", name="ck_inventory_reservations_quantity_positive"),
+        CheckConstraint("pending_split >= 0 AND pending_split <= quantity",
+                        name="ck_inventory_reservations_pending_split"),
         CheckConstraint(
             "status IN ('reserved', 'consumed', 'released')",
             name="ck_inventory_reservations_status",
@@ -54,6 +56,9 @@ class InventoryReservation(BaseModel):
     quantity: Mapped[Decimal] = mapped_column(
         Numeric(precision=12, scale=2),
         nullable=False,
+    )
+    pending_split: Mapped[Decimal] = mapped_column(
+        Numeric(precision=12, scale=2), nullable=False, server_default=text("0")
     )
     status: Mapped[str] = mapped_column(String(32), nullable=False, default="reserved")
     reserved_at: Mapped[datetime] = mapped_column(

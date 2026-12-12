@@ -20,6 +20,14 @@ export interface PayOrderResponse {
   payment_method?: string;
 }
 
+export interface PackSplitLine {
+  group_id: string;
+  case_code: string;
+  bottle_code: string;
+  cases_opened: number;
+  bottles_per_case: number;
+}
+
 export const orderService = {
   getAll: (page = 1, size = 50, status?: string) =>
     api.get<ApiResponse<PaginatedData<Order>>>('/orders', {
@@ -51,6 +59,12 @@ export const orderService = {
       paymentData,
       { headers: { 'X-Idempotency-Key': idempotencyKey } },
     ),
+
+  getPackSplit: (id: string) =>
+    api.get<ApiResponse<PackSplitLine[]>>(`/orders/${id}/pack-split`),
+
+  recordPackSplit: (id: string, splits: Pick<PackSplitLine, 'group_id' | 'cases_opened'>[]) =>
+    api.post<ApiResponse<unknown>>(`/orders/${id}/pack-split`, { splits }),
 
   fulfill: (id: string) =>
     api.post<ApiResponse<{ order_id: string; status: string }>>(`/orders/${id}/fulfill`),

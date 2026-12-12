@@ -6,6 +6,7 @@ from math import ceil
 from typing import Optional
 
 from fastapi import APIRouter, Depends, Query, status, Request
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.dependencies import get_current_user_context, get_tenant_db_session
@@ -26,7 +27,16 @@ from services.inventory_service import InventoryService
 router = APIRouter()
 
 
-def _to_stock_view(sku, stock) -> StockViewRead:
+async def _orderable_quantities(db, sku_ids):
+    if not sku_ids:
+        return {}
+    return dict((await db.execute(text("""
+        SELECT sku_id,orderable_quantity FROM inventory_pack_capacity
+        WHERE sku_id=ANY(CAST(:ids AS uuid[]))
+    """), {"ids": sku_ids})).all())
+
+
+def _to_stock_view(sku, stock, orderable=None) -> StockViewRead:
     on_hand: Decimal = stock.quantity_on_hand
     reserved: Decimal = stock.quantity_reserved
     available = on_hand - reserved
@@ -38,6 +48,7 @@ def _to_stock_view(sku, stock) -> StockViewRead:
         quantity_on_hand=on_hand,
         quantity_reserved=reserved,
         quantity_available=available,
+        orderable_quantity=orderable,
         updated_at=stock.updated_at,
     )
 
@@ -72,12 +83,13 @@ async def list_stock(
     try:
         service = InventoryService()
         rows, total = await service.list_stock(db, page=page, size=size, sku_code=sku_code, is_active=is_active)
+        capacities = await _orderable_quantities(db, [sku.id for sku, _ in rows])
         pages = ceil(total / size) if total > 0 else 0
 
         result = DataResponse(
             success=True,
             data={
-                "items": [_to_stock_view(sku, stock) for sku, stock in rows],
+                "items": [_to_stock_view(sku, stock, capacities.get(sku.id)) for sku, stock in rows],
                 "pagination": Pagination(page=page, size=size, total=total, pages=pages).model_dump(),
             },
             timestamp=datetime.utcnow(),
@@ -132,7 +144,9 @@ async def get_stock_by_sku(
         service = InventoryService()
         sku, stock = await service.get_stock_by_sku_code(db, sku_code=sku_code)
 
-        result = DataResponse(success=True, data=_to_stock_view(sku, stock), timestamp=datetime.utcnow())
+        capacities = await _orderable_quantities(db, [sku.id])
+        result = DataResponse(success=True, data=_to_stock_view(sku, stock, capacities.get(sku.id)),
+                              timestamp=datetime.utcnow())
 
         logger.info(
             "get_stock_by_sku_completed",
@@ -187,7 +201,7 @@ async def list_inventory_logs(
     page: int = Query(1, ge=1, description="Page number"),
     size: int = Query(20, ge=1, le=100, description="Items per page"),
     sku_code: Optional[str] = Query(None, description="Filter by SKU code"),
-    movement_type: Optional[str] = Query(None, description="Filter by type: adjustment, deduction, restock"),
+    movement_type: Optional[str] = Query(None, description="Filter by type, including pack_conversion"),
     token: TokenPayload = Depends(RequirePermission("inventory:read")),
     db: AsyncSession = Depends(get_tenant_db_session),
 ):

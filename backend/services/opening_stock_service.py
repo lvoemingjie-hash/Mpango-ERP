@@ -11,6 +11,7 @@ from core.opening_stock_ddl import opening_stock_catalog_present
 from core.security import credential_epoch_matches
 from repositories.inventory_repository import InventoryRepository
 from services.inventory_adjustment_service import InventoryAdjustmentService, adjustment_quantity
+from services.inventory_service import InventoryService
 from services.staff_management_service import StaffManagementService, checked_staff_schema, staff_error
 
 
@@ -171,6 +172,7 @@ class OpeningStockService:
         # _stock holds the normal product/SKU/stock locks. The first on-hand
         # write invalidates the birth evidence; completion binds its receipt
         # to the same transaction as the dedicated movement and audit.
+        await InventoryService().guard_pack_stock_change(self.db, sku_id, amount)
         await self.db.execute(text(f'''
             UPDATE {self.q}.inventory_stocks SET quantity_on_hand=:amount,updated_at=:at WHERE id=:stock
         '''), {'stock': UUID(snapshot['stock_id']), 'amount': amount, 'at': now})

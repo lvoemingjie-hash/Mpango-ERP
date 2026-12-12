@@ -5,7 +5,7 @@ heredoc; CTO-AUTH-ORDER-R2-DB-AUTHORITY-INTEGRATION-R1-R4-BOUNDED-RUNTIME-CONTRA
 The backend container receives ONLY the runtime-role DATABASE_URL.  This gate
 verifies, strictly read-only, that the five-stage setup completed:
 
-  * public migration head is exactly ``047_owner_opening_stock``;
+  * public migration head is exactly ``048_pack_inventory``;
   * the migration-owned ledger guard matches its authority contract and the
     public binding-balance contract is intact (the product's own read-only
     catalog assertions);
@@ -35,9 +35,10 @@ import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from core.opening_stock_ddl import OPENING_STOCK_REVISION, opening_stock_catalog_present
+from core.opening_stock_ddl import opening_stock_catalog_present
+from core.pack_inventory_ddl import PACK_INVENTORY_REVISION, pack_inventory_catalog_present
 
-REQUIRED_REVISION = OPENING_STOCK_REVISION
+REQUIRED_REVISION = PACK_INVENTORY_REVISION
 DEFAULT_REQUIRED_TENANT_TABLE = "order_credit_holds"
 
 
@@ -275,6 +276,9 @@ def evaluate_contract(database_url: str, tenant: str = "t_dev",
                 await bts._assert_staff_recovery_contract(conn)
                 if not await opening_stock_catalog_present(conn, tenant):
                     reason('OPENING_STOCK_CATALOG_UNVERIFIED')
+                    return
+                if not await pack_inventory_catalog_present(conn, tenant):
+                    reason('PACK_INVENTORY_CATALOG_UNVERIFIED')
                     return
                 # R1-R7: read-only reporting identity probe (named
                 # refusals; catalog/setting reads only).

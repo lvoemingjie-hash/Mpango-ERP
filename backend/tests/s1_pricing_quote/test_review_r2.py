@@ -588,3 +588,365 @@ async def test_order_and_catalog_disable_see_serial_state(world, operation, firs
         assert await db.scalar(text("SELECT is_active FROM catalog_products")) is False
         assert await _facts(db) == (int(expected_status is not None), int(reserved > 0), 0, 0, 0)
     print(f"{operation}-first={first}: final-status={expected_status}, reserved={reserved}, no movements")
+
+
+async def _linked_pack(http, world, *, boxes, ratio=12):
+    owner = {"Authorization": "Bearer " + world["token"]}
+    created = await http.post("/api/v1/catalog-products", headers=owner, json={
+        "name": "Synthetic beverage",
+        "sellable_units": [
+            {"sku_code": "SEALED", "unit": "box", "package_quantity": ratio},
+            {"sku_code": "LOOSE", "unit": "bottle", "package_quantity": 1},
+        ],
+    })
+    assert created.status_code == 201, created.json()
+    product = created.json()["data"]
+    units = {unit["sku_code"]: unit["id"] for unit in product["sellable_units"]}
+    async with world["session"]() as db:
+        # Arrange explicit prices and starting physical counts only. The
+        # application's binding, order and conversion endpoints own writes below.
+        for code, price, on_hand in (("SEALED", 100, boxes), ("LOOSE", 9, 0)):
+            await db.execute(text("UPDATE skus SET base_price=:price WHERE id=:id"),
+                             {"price": price, "id": uuid.UUID(units[code])})
+            await db.execute(text("UPDATE inventory_stocks SET quantity_on_hand=:amount WHERE sku_id=:id"),
+                             {"amount": on_hand, "id": uuid.UUID(units[code])})
+        await db.commit()
+    linked = await http.post(f"/api/v1/catalog-products/{product['id']}/case-bottle-bindings",
+                             headers=owner, json={"case_sku_id": units["SEALED"], "bottle_sku_id": units["LOOSE"]})
+    assert linked.status_code == 201, linked.json()
+    return product["id"], units, owner
+
+
+async def _retailer_pack_draft(http, world, selected, *, expected=201):
+    customer = headers(world, client=True, key=uuid.uuid4().hex)
+    items = [{"sellable_unit_id": sellable, "quantity": quantity} for sellable, quantity in selected]
+    quote = await http.post("/api/v1/client/orders/quote", headers=customer, json={"items": items})
+    assert quote.status_code == 200, quote.json()
+    preview = quote.json()["data"]
+    response = await http.post("/api/v1/client/orders", headers=customer,
+                               json={"items": items, "quote_token": preview["quote_token"]})
+    assert response.status_code == expected, response.json()
+    return response.json()["data"]["id"] if expected == 201 else response.json()["code"]
+
+
+async def _pack_facts(world):
+    async with world["session"]() as db:
+        stock = {
+            row.sku_code: (int(row.quantity_on_hand), int(row.quantity_reserved))
+            for row in (await db.execute(text("""
+                SELECT s.sku_code,i.quantity_on_hand,i.quantity_reserved
+                FROM inventory_stocks i JOIN skus s ON s.id=i.sku_id WHERE s.sku_code IN ('SEALED','LOOSE')
+            """))).all()
+        }
+        reservations = (await db.execute(text("""
+            SELECT order_id::text,sku_code,quantity,pending_split,status
+            FROM inventory_reservations ORDER BY order_id,sku_code
+        """))).all()
+        moves = (await db.execute(text("""
+            SELECT s.sku_code,m.movement_type,m.quantity,m.reference_id
+            FROM inventory_movements m JOIN skus s ON s.id=m.sku_id ORDER BY m.movement_type,s.sku_code
+        """))).all()
+        conversions = await db.scalar(text("SELECT count(*) FROM inventory_pack_splits"))
+    return stock, reservations, moves, conversions
+
+
+async def _pay_pack(http, order, owner, amount):
+    payment = await http.post(f"/api/v1/orders/{order}/pay",
+                              headers={**owner, "X-Idempotency-Key": uuid.uuid4().hex},
+                              json={"method": "cash", "amount": amount})
+    assert payment.status_code == 200, payment.json()
+
+
+async def _opening_case_plan(http, order, owner, cases, ratio):
+    route = f"/api/v1/orders/{order}/pack-split"
+    response = await http.get(route, headers=owner)
+    assert response.status_code == 200, response.json()
+    [plan] = response.json()["data"]
+    assert (plan["case_code"], plan["bottle_code"], plan["cases_opened"], plan["bottles_per_case"]) == (
+        "SEALED", "LOOSE", cases, ratio,
+    )
+    return route, {"splits": [{"group_id": plan["group_id"], "cases_opened": cases}]}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("ratio", [12, 6])
+async def test_linked_pack_mixed_retailer_order_changes_stock_only_at_pick_and_delivery(r1_client, world, ratio):
+    product, units, owner = await _linked_pack(r1_client, world, boxes=2, ratio=ratio)
+    catalog = await r1_client.get(f"/api/v1/client/products/{product}", headers=headers(world, client=True))
+    assert catalog.status_code == 200, catalog.json()
+    loose = next(unit for unit in catalog.json()["data"]["units"] if unit["sku_code"] == "LOOSE")
+    assert loose["can_order"] and loose["available_after_opening_case"]
+    assert "quantity_on_hand" not in loose and "orderable_quantity" not in loose
+    initial = await _pack_facts(world)
+    order = await _retailer_pack_draft(r1_client, world, [(units["SEALED"], 1), (units["LOOSE"], 3)])
+    assert await _pack_facts(world) == initial == ({"SEALED": (2, 0), "LOOSE": (0, 0)}, [], [], 0)
+    confirmed = await r1_client.post(f"/api/v1/orders/{order}/confirm", headers=owner)
+    assert confirmed.status_code == 200, confirmed.json()
+    stock, reservations, moves, events = await _pack_facts(world)
+    assert stock == {"SEALED": (2, 1), "LOOSE": (0, 0)} and not moves and events == 0
+    assert set(reservations) == {(order, "SEALED", 1, 0, "reserved"), (order, "LOOSE", 3, 3, "reserved")}
+
+    await _pay_pack(r1_client, order, owner, 127)
+    refused = await r1_client.post(f"/api/v1/orders/{order}/fulfill", headers=owner)
+    assert refused.status_code == 409 and refused.json()["code"] == "PACK_SPLIT_REQUIRED"
+    assert await _pack_facts(world) == (stock, reservations, moves, events)
+    route, plan = await _opening_case_plan(r1_client, order, owner, 1, ratio)
+    split = await r1_client.post(route, headers=owner, json=plan)
+    assert split.status_code == 200, split.json()
+    repeated = await r1_client.post(route, headers=owner, json=plan)
+    assert repeated.status_code == 200 and repeated.json()["data"] == split.json()["data"]
+    picked = await _pack_facts(world)
+    assert picked[0] == {"SEALED": (1, 1), "LOOSE": (ratio, 3)}
+    assert picked[3] == 1 and len({move.reference_id for move in picked[2]}) == 1
+    assert {tuple(move[:3]) for move in picked[2]} == {
+        ("SEALED", "pack_conversion", -1), ("LOOSE", "pack_conversion", ratio),
+    }
+    fulfilled = await r1_client.post(f"/api/v1/orders/{order}/fulfill", headers=owner)
+    assert fulfilled.status_code == 200, fulfilled.json()
+    final = await _pack_facts(world)
+    assert final[0] == {"SEALED": (0, 0), "LOOSE": (ratio - 3, 0)} and final[3] == 1
+    assert {tuple(move[:3]) for move in final[2] if move.movement_type == "deduction"} == {
+        ("SEALED", "deduction", -1), ("LOOSE", "deduction", -3),
+    }
+    repeated = await r1_client.post(f"/api/v1/orders/{order}/fulfill", headers=owner)
+    assert repeated.status_code == 409 and await _pack_facts(world) == final
+    print(f"mixed order, case size {ratio}: draft and confirm preserved physical counts; final 0 boxes / {ratio-3} bottles")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("pick_then_cancel", [False, True])
+async def test_two_bottle_orders_share_last_case_and_cancellation_is_owned(r1_client, world, pick_then_cancel):
+    _, units, owner = await _linked_pack(r1_client, world, boxes=1)
+    a = await _retailer_pack_draft(r1_client, world, [(units["LOOSE"], 3)])
+    b = await _retailer_pack_draft(r1_client, world, [(units["LOOSE"], 4)])
+    for order in (a, b):
+        response = await r1_client.post(f"/api/v1/orders/{order}/confirm", headers=owner)
+        assert response.status_code == 200, response.json()
+    assert await _retailer_pack_draft(r1_client, world, [(units["SEALED"], 1)], expected=400) == "ORDER_VALIDATION_FAILED"
+    if pick_then_cancel:
+        route, plan = await _opening_case_plan(r1_client, a, owner, 1, 12)
+        assert (await r1_client.post(route, headers=owner, json=plan)).status_code == 200
+        assert (await _pack_facts(world))[0] == {"SEALED": (0, 0), "LOOSE": (12, 7)}
+    assert (await r1_client.post(f"/api/v1/orders/{a}/cancel", headers=owner)).status_code == 200
+    current = await _pack_facts(world)
+    assert {tuple(row) for row in current[1] if row.status == "reserved"} == {
+        (b, "LOOSE", 4, 0 if pick_then_cancel else 4, "reserved"),
+    }
+    if not pick_then_cancel:
+        assert current[0] == {"SEALED": (1, 0), "LOOSE": (0, 0)}
+        assert await _retailer_pack_draft(
+            r1_client, world, [(units["SEALED"], 1)], expected=400
+        ) == "ORDER_VALIDATION_FAILED"
+        route, plan = await _opening_case_plan(r1_client, b, owner, 1, 12)
+        assert (await r1_client.post(route, headers=owner, json=plan)).status_code == 200
+    assert (await _pack_facts(world))[0] == {"SEALED": (0, 0), "LOOSE": (12, 4)}
+    await _pay_pack(r1_client, b, owner, 36)
+    assert (await r1_client.post(f"/api/v1/orders/{b}/fulfill", headers=owner)).status_code == 200
+    final = await _pack_facts(world)
+    assert final[0] == {"SEALED": (0, 0), "LOOSE": (8, 0)} and final[3] == 1
+    assert [tuple(move[:3]) for move in final[2] if move.movement_type == "deduction"] == [("LOOSE", "deduction", -4)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("first", ["SEALED", "LOOSE"])
+async def test_linked_pack_last_case_serializes_two_stock_commands(r1_client, world, first):
+    _, units, _ = await _linked_pack(r1_client, world, boxes=1)
+    orders = {code: await _retailer_pack_draft(r1_client, world, [(sku, 1 if code == "SEALED" else 3)])
+              for code, sku in units.items()}
+
+    def confirm(code):
+        async def run(db):
+            try:
+                result = await OrderCommandService(db).confirm_order(uuid.UUID(orders[code]), updated_by=world["actor"])
+                return result.order.status.value
+            except HTTPException as error:
+                assert error.status_code == 409 and error.detail["code"] == "INSUFFICIENT_AVAILABLE_STOCK"
+                await db.rollback()
+                return "refused"
+        return run
+
+    second = "LOOSE" if first == "SEALED" else "SEALED"
+    assert await _interleave(world, confirm(first), confirm(second), waiting_sql="FOR UPDATE") == (
+        "confirmed", "refused",
+    )
+    stock, reservations, moves, conversions = await _pack_facts(world)
+    assert [row.order_id for row in reservations] == [orders[first]]
+    assert stock == {"SEALED": (1, int(first == "SEALED")), "LOOSE": (0, 0)}
+    assert not moves and conversions == 0
+
+
+@pytest.mark.asyncio
+async def test_case_split_rolls_back_after_sealed_stock_is_written(r1_client, world):
+    from models.inventory_movement import InventoryMovement
+    from services.pack_operations import split_order_cases
+
+    _, units, owner = await _linked_pack(r1_client, world, boxes=1)
+    order = await _retailer_pack_draft(r1_client, world, [(units["LOOSE"], 4)])
+    assert (await r1_client.post(f"/api/v1/orders/{order}/confirm", headers=owner)).status_code == 200
+    _, plan = await _opening_case_plan(r1_client, order, owner, 1, 12)
+    before = await _pack_facts(world)
+    async with world["session"]() as db:
+        @event.listens_for(db.sync_session, "after_flush")
+        def interrupt(session, _flush_context):
+            if any(isinstance(row, InventoryMovement) and row.movement_type == "pack_conversion"
+                   and row.quantity < 0 for row in session.new):
+                counts = session.connection().execute(text("""
+                    SELECT quantity_on_hand FROM inventory_stocks
+                    WHERE sku_id IN (:sealed,:loose) ORDER BY sku_id
+                """), {"sealed": uuid.UUID(units["SEALED"]), "loose": uuid.UUID(units["LOOSE"])}).scalars().all()
+                assert counts == [0, 0]
+                raise RuntimeError("PACK_FIXTURE_INTERRUPTED_AFTER_SEALED_WRITE")
+
+        with pytest.raises(RuntimeError, match="PACK_FIXTURE_INTERRUPTED_AFTER_SEALED_WRITE"):
+            async with db.begin():
+                await split_order_cases(db, uuid.UUID(order), uuid.UUID(world["actor"]),
+                                       {uuid.UUID(plan["splits"][0]["group_id"]): 1})
+    assert await _pack_facts(world) == before
+
+
+@pytest.mark.asyncio
+async def test_linked_pack_owner_loss_cannot_take_cases_promised_as_bottles(r1_client, world):
+    _, units, owner = await _linked_pack(r1_client, world, boxes=1)
+    policy = await r1_client.get("/api/v1/inventory/adjustment-policy", headers=owner)
+    assert policy.status_code == 200, policy.json()
+    enabled = await r1_client.put("/api/v1/inventory/adjustment-policy", headers=owner, json={
+        "approver_ids": [world["actor"]], "owner_direct_enabled": True,
+        "expected_policy_version": policy.json()["data"]["policy_version"],
+    })
+    assert enabled.status_code == 200, enabled.json()
+    order = await _retailer_pack_draft(r1_client, world, [(units["LOOSE"], 4)])
+    assert (await r1_client.post(f"/api/v1/orders/{order}/confirm", headers=owner)).status_code == 200
+    read = await r1_client.get(f"/api/v1/inventory/adjustment-snapshot/{units['SEALED']}", headers=owner)
+    assert read.status_code == 200, read.json()
+    snapshot = read.json()["data"]
+    before = await _pack_facts(world)
+    assert before[0]["SEALED"] == (1, 0)
+    refused = await r1_client.post("/api/v1/inventory/owner-adjustments",
+                                  headers={**owner, "Idempotency-Key": uuid.uuid4().hex}, json={
+        "sellable_unit_id": units["SEALED"], "quantity_delta": "-1", "reason_kind": "loss",
+        "reason": "Synthetic registered case",
+        "expected_stock_revision": snapshot["stock_revision"],
+        "expected_policy_version": snapshot["policy_version"],
+    })
+    assert refused.status_code == 409 and refused.json()["code"] == "STOCK_RESERVED_CONFLICT"
+    assert await _pack_facts(world) == before
+    async with world["session"]() as db:
+        assert await db.scalar(text("SELECT count(*) FROM inventory_adjustment_requests")) == 0
+
+
+@pytest.mark.asyncio
+async def test_linked_pack_mixed_unbound_sku_and_foreign_sku(r1_client, world):
+    from tests.catalog_identity_helpers import create_sku_with_catalog
+    from tests.rc2_current_contract_support import trading_session
+
+    product, units, owner = await _linked_pack(r1_client, world, boxes=2)
+    async with trading_session() as other:
+        sku = await create_sku_with_catalog(other, sku_code="LOOSE", name="Other tenant's bottle")
+        foreign = str(sku.id)
+        await other.execute(text("INSERT INTO inventory_stocks(sku_id,quantity_on_hand) VALUES (:id,17)"),
+                            {"id": sku.id})
+        await other.commit()
+        denied = await r1_client.post(f"/api/v1/catalog-products/{product}/case-bottle-bindings", headers=owner,
+                                       json={"case_sku_id": units["SEALED"], "bottle_sku_id": foreign})
+        assert denied.status_code == 409 and denied.json()["code"] == "PACK_BINDING_INVALID"
+        denied = await r1_client.post("/api/v1/client/orders/quote", headers=headers(world, client=True),
+                                       json={"items": [{"sellable_unit_id": foreign, "quantity": 1}]})
+        assert denied.status_code == 400 and denied.json()["code"] == "SELLABLE_UNIT_NOT_FOUND"
+
+        order = await _retailer_pack_draft(r1_client, world, [(units["LOOSE"], 3), (world["sku"], 2)])
+        assert (await r1_client.post(f"/api/v1/orders/{order}/confirm", headers=owner)).status_code == 200
+        assert set((await _pack_facts(world))[1]) == {
+            (order, "BOX", 2, 0, "reserved"), (order, "LOOSE", 3, 3, "reserved"),
+        }
+        assert (await r1_client.post(f"/api/v1/orders/{order}/cancel", headers=owner)).status_code == 200
+        assert (await _pack_facts(world))[0] == {"SEALED": (2, 0), "LOOSE": (0, 0)}
+        async with world["session"]() as db:
+            assert (await db.execute(text("""
+                SELECT quantity_on_hand,quantity_reserved FROM inventory_stocks WHERE sku_id=:id
+            """), {"id": uuid.UUID(world["sku"])})).one() == (100, 0)
+        assert (await other.execute(text("SELECT quantity_on_hand,quantity_reserved FROM inventory_stocks"))).one() == (17, 0)
+        assert await other.scalar(text("SELECT count(*) FROM inventory_pack_groups")) == 0
+
+
+async def _pack_warehouse_user(world):
+    from contextlib import asynccontextmanager
+    from types import SimpleNamespace
+    from tests.test_staff_permissions import joined
+
+    @asynccontextmanager
+    async def session():
+        async with world["session"]() as db, db.begin():
+            yield db
+
+    return await joined(SimpleNamespace(
+        session=session, wid=uuid.UUID(world["wid"]), schema=world["schema"], actor=uuid.UUID(world["actor"]),
+        password=world["owner_password"],
+    ))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("first", ["confirm", "approval"])
+async def test_linked_pack_approval_and_confirmation_cannot_spend_same_case(r1_client, world, first):
+    from services.inventory_adjustment_service import InventoryAdjustmentService
+    from services.staff_management_service import StaffManagementService
+
+    _, units, owner = await _linked_pack(r1_client, world, boxes=1)
+    approver, _, _ = await _pack_warehouse_user(world)
+    async with world["session"]() as db, db.begin():
+        staff = StaffManagementService(db, world["wid"], world["schema"])
+        templates = await staff.templates(world["actor"])
+        warehouse = next(row for row in templates if row["key"] == "warehouse")
+        await staff.edit_template(world["actor"], "warehouse",
+                                  warehouse["permission_codes"] + ["inventory:adjustments:approve"], warehouse["version"])
+
+    policy = (await r1_client.get("/api/v1/inventory/adjustment-policy", headers=owner)).json()["data"]
+    response = await r1_client.put("/api/v1/inventory/adjustment-policy", headers=owner, json={
+        "approver_ids": [str(approver)], "owner_direct_enabled": False,
+        "expected_policy_version": policy["policy_version"],
+    })
+    assert response.status_code == 200, response.json()
+    snapshot = (await r1_client.get(f"/api/v1/inventory/adjustment-snapshot/{units['SEALED']}", headers=owner)).json()["data"]
+    submitted = await r1_client.post("/api/v1/inventory/adjustment-requests", headers={
+        **owner, "Idempotency-Key": uuid.uuid4().hex,
+    }, json={"sellable_unit_id": units["SEALED"], "quantity_delta": "-1", "reason_kind": "loss",
+             "reason": "Synthetic last case loss", "expected_stock_revision": snapshot["stock_revision"],
+             "expected_policy_version": snapshot["policy_version"]})
+    assert submitted.status_code == 201, submitted.json()
+    adjustment = submitted.json()["data"]
+    order = await _retailer_pack_draft(r1_client, world, [(units["LOOSE"], 4)])
+
+    async def confirm(db):
+        try:
+            result = await OrderCommandService(db).confirm_order(uuid.UUID(order), updated_by=world["actor"])
+            return result.order.status.value
+        except HTTPException as error:
+            assert error.detail["code"] == "INSUFFICIENT_AVAILABLE_STOCK"
+            await db.rollback()
+            return error.detail["code"]
+
+    async def approve(db):
+        db.info["_staff_stock_actor"] = str(approver)
+        service = InventoryAdjustmentService(db, world["wid"], world["schema"])
+        try:
+            result = await service.decide(approver, uuid.UUID(adjustment["id"]), action="approve",
+                                          key=uuid.uuid4().hex, expected_version=adjustment["version"])
+            return result["status"]
+        except HTTPException as error:
+            assert error.detail["code"] == "STOCK_RESERVED_CONFLICT"
+            await db.rollback()
+            return error.detail["code"]
+
+    if first == "confirm":
+        assert await _interleave(world, confirm, approve, waiting_sql="FOR UPDATE") == (
+            "confirmed", "STOCK_RESERVED_CONFLICT",
+        )
+        stock, reservations, movements, conversions = await _pack_facts(world)
+        assert stock == {"SEALED": (1, 0), "LOOSE": (0, 0)}
+        assert reservations == [(order, "LOOSE", 4, 4, "reserved")] and not movements and conversions == 0
+    else:
+        assert await _interleave(world, approve, confirm, waiting_sql="FOR UPDATE") == (
+            "approved_applied", "INSUFFICIENT_AVAILABLE_STOCK",
+        )
+        stock, reservations, movements, conversions = await _pack_facts(world)
+        assert stock == {"SEALED": (0, 0), "LOOSE": (0, 0)} and not reservations and conversions == 0
+        assert [tuple(row[:3]) for row in movements] == [("SEALED", "adjustment", -1)]

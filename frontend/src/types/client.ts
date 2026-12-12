@@ -24,6 +24,7 @@ export interface ClientSellableUnit {
   in_stock: boolean;
   stock_level: StockLevel;
   can_order: boolean;
+  available_after_opening_case?: boolean;
 }
 
 export interface ClientProduct {

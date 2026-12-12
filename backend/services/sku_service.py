@@ -139,6 +139,8 @@ class SKUService:
                 detail={"code": "SKU_NOT_FOUND", "message": f"SKU '{sku_code}' not found"},
             )
         sku = locked
+        from services.pack_inventory import protect_bound_definition
+        await protect_bound_definition(db, sku, unit=unit, package_quantity=package_quantity)
         await ensure_unit_definition_change_allowed(
             db, sku=sku, new_unit=unit, new_package_quantity=package_quantity)
 

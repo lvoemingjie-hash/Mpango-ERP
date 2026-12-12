@@ -233,6 +233,9 @@ export function ProductDetailPage() {
               </div>
             </div>
 
+            {selectedUnit.available_after_opening_case && (
+              <p className="text-sm text-gray-700">Available after the supplier opens a sealed case.</p>
+            )}
             {selectedUnit.price !== null && (
               <div className="flex justify-between items-center py-2 border-t border-gray-100">
                 <span className="text-sm text-gray-600">Subtotal</span>

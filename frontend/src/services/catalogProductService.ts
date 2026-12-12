@@ -58,7 +58,21 @@ export interface SellableUnitUpdateRequest {
   is_active?: boolean;
 }
 
+export interface CaseBottleBinding {
+  id: string;
+  case_sku_id: string;
+  bottle_sku_id: string;
+  bottles_per_case: number;
+}
+
 export const catalogProductService = {
+  listCaseBottleBindings: (productId: string) =>
+    api.get<ApiResponse<CaseBottleBinding[]>>(`/catalog-products/${productId}/case-bottle-bindings`),
+  linkCaseAndBottle: (productId: string, caseSkuId: string, bottleSkuId: string) =>
+    api.post<ApiResponse<CaseBottleBinding>>(`/catalog-products/${productId}/case-bottle-bindings`, {
+      case_sku_id: caseSkuId,
+      bottle_sku_id: bottleSkuId,
+    }),
   getAll: (page = 1, size = 50, q?: string, is_active?: boolean) =>
     api.get<ApiResponse<PaginatedData<CatalogProduct>>>('/catalog-products', {
       params: { page, size, ...(q ? { q } : {}), ...(is_active !== undefined ? { is_active } : {}) },

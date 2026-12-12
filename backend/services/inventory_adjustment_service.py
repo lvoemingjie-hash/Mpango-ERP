@@ -297,6 +297,9 @@ class InventoryAdjustmentService:
             raise staff_error('STOCK_RESERVED_CONFLICT')
         if after > 999999999999:
             raise staff_error('INVALID_ADJUSTMENT_QUANTITY', 422)
+        await InventoryService().guard_pack_stock_change(
+            self.db, UUID(payload['sku_id']), _manual_decimal_from_cents(after),
+        )
         await self.db.execute(text(f'UPDATE {self.q}.inventory_stocks SET quantity_on_hand=:after,updated_at=now() WHERE id=:id'),
             {'after': _manual_decimal_from_cents(after), 'id': UUID(payload['stock_id'])})
         movement_id = uuid4()

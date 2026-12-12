@@ -21,6 +21,7 @@ import { ClipboardDocumentListIcon } from '@heroicons/react/24/outline';
 import { PrinterIcon } from '@heroicons/react/24/outline';
 import type { PaymentData } from '@/services/paymentService';
 import { OrderNegotiationPanel } from '@/components/orders/OrderNegotiationPanel';
+import { PackSplitModal } from '@/components/orders/PackSplitModal';
 import { Modal } from '@/components/ui/Modal';
 import { CsvExportButton } from '@/components/ui/CsvExportButton';
 
@@ -93,6 +94,7 @@ export function OrderListPage() {
   // Phase 5: payment modal state
   const [payModalOrder, setPayModalOrder] = useState<Order | null>(null);
   const [fulfillment, setFulfillment] = useState<{ id: string; generation: number } | null>(null);
+  const [picking, setPicking] = useState<{ id: string; generation: number } | null>(null);
   const fulfillmentInFlight = useRef(false);
   const [negotiating, setNegotiating] = useState<Order | null>(null);
 
@@ -514,6 +516,12 @@ export function OrderListPage() {
                       )}
                       {hasShipPermission && ['draft', 'confirmed', 'partially_paid'].includes(o.status) &&
                         <span className="text-sm text-gray-500">Fulfillment is available once the order is marked Paid.</span>}
+                      {hasShipPermission && ['confirmed', 'partially_paid', 'paid'].includes(o.status) && (
+                        <button type="button" className="text-primary-700"
+                          onClick={() => setPicking({ id: o.id, generation: useAuthStore.getState().sessionGeneration })}>
+                          Pick sealed cases
+                        </button>
+                      )}
                       {canFulfill(o.status) && !hasShipPermission &&
                         <span className="text-sm text-gray-500">Ask someone with fulfillment access to ship this order.</span>}
                       {canFulfill(o.status) && (
@@ -574,6 +582,9 @@ export function OrderListPage() {
         </div>
       )}
 
+      {picking && picking.generation === useAuthStore.getState().sessionGeneration && hasShipPermission && (
+        <PackSplitModal key={picking.id} orderId={picking.id} onClose={() => setPicking(null)} />
+      )}
       {fulfillment && <Modal open onClose={() => setFulfillment(null)} title="Fulfill order">
         <p>Fulfilling order #{fulfillment.id.slice(0, 8)} deducts its items from inventory.</p>
         <div className="mt-4 flex justify-end gap-2">

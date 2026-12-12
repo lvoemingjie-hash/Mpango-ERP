@@ -3323,8 +3323,9 @@ async def bootstrap(tenant_schema: str, database_url: str) -> None:
 
         # C5 deployment-order gate (Order stream): refuse BEFORE creating ANY
         # tenant object.
-        from core.opening_stock_ddl import OPENING_STOCK_DDL, OPENING_STOCK_REVISION, opening_stock_catalog_present
-        await _require_alembic_revision(db, OPENING_STOCK_REVISION)
+        from core.opening_stock_ddl import OPENING_STOCK_DDL, opening_stock_catalog_present
+        from core.pack_inventory_ddl import PACK_INVENTORY_DDL, PACK_INVENTORY_REVISION, pack_inventory_catalog_present
+        await _require_alembic_revision(db, PACK_INVENTORY_REVISION)
         await _assert_staff_recovery_contract(db)
 
         await db.execute(text(f'CREATE SCHEMA IF NOT EXISTS "{ts}"'))
@@ -3724,6 +3725,12 @@ async def bootstrap(tenant_schema: str, database_url: str) -> None:
                 await db.execute(text(statement.format(q=f'"{ts}"')))
         if not await opening_stock_catalog_present(db, ts):
             raise RuntimeError('OPENING_STOCK_CATALOG_UNVERIFIED')
+        if not await db.scalar(text('SELECT to_regclass(:name) IS NOT NULL'),
+                               {'name': f'"{ts}".inventory_pack_groups'}):
+            for statement in PACK_INVENTORY_DDL:
+                await db.execute(text(statement.format(q=f'"{ts}"')))
+        if not await pack_inventory_catalog_present(db, ts):
+            raise RuntimeError('PACK_INVENTORY_CATALOG_UNVERIFIED')
 
         await db.commit()
 

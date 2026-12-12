@@ -17,6 +17,8 @@ from sqlalchemy import select, text
 
 from crud.order import create_order
 from models.order import Order, OrderStatus
+from services.inventory_service import InventoryService
+from services.pack_inventory import lock_pack_catalog, pack_refusal, pack_stocks, require_pack_capacity
 from services.pricing_quote_service import (
     amount_string, build_quote, canonical_bytes, context, economic_lines, read_quote,
     refuse, require_consent,
@@ -136,6 +138,10 @@ async def submit_draft(db, *, wholesaler_id, retailer_id, actor_id, operation,
         if counts:
             refuse('DRAFT_REPLACEMENT_NOT_ALLOWED', 'The draft has retained economic effects')
 
+    skus, products, groups = await lock_pack_catalog(db, (UUID(line["sku_id"]) for line in seen["lines"]))
+    if any(not skus[sku_id].is_active or not products[skus[sku_id].catalog_product_id].is_active
+           or products[skus[sku_id].catalog_product_id].is_deleted for sku_id in groups):
+        raise pack_refusal("SELLABLE_UNIT_UNAVAILABLE", "Both linked sellable units and their product must be active")
     current = await build_quote(db, wholesaler_id=wholesaler_id, retailer_id=retailer_id,
                                 actor_id=actor_id, operation=operation, items=items, lock=True)
     if reorder_intent is not None:
@@ -156,7 +162,15 @@ async def submit_draft(db, *, wholesaler_id, retailer_id, actor_id, operation,
     # The fixed, source-validated S2 operation can save a shortage DRAFT.
     # HTTP callers cannot select this behavior on either ordinary S1 route.
     if operation != 'client-reorder':
+        stocks = await InventoryService().lock_stocks(
+            db, {sku_id: skus[sku_id].sku_code for sku_id in groups}, require_active=True,
+        )
+        pack = await pack_stocks(db, groups, stocks)
+        quantities = {UUID(line["sku_id"]): line["quantity"] for line in current["lines"]}
+        require_pack_capacity(pack, quantities, code="ORDER_VALIDATION_FAILED", status_code=400)
         for line in current['lines']:
+            if UUID(line["sku_id"]) in groups:
+                continue
             stock = (await db.execute(text(
                 'SELECT quantity_on_hand FROM inventory_stocks WHERE sku_id=:sid AND is_deleted IS FALSE'
             ), {'sid': UUID(line['sku_id'])})).scalar_one_or_none()

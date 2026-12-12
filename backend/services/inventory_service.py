@@ -15,7 +15,7 @@ from models.inventory_reservation import InventoryReservation
 from models.inventory_stock import InventoryStock
 from models.sku import SKU
 from repositories.inventory_repository import InventoryRepository
-from services.package_identity import lock_sku_catalog_rows
+from services.pack_inventory import find_groups, lock_pack_catalog, pack_refusal, pack_stocks
 
 
 def _manual_quantity_cents(value, *, allow_zero: bool = False) -> int:
@@ -122,7 +122,7 @@ class InventoryService:
         """Prelock SKUs, their products, then stock rows in stable UUID order."""
         if not sku_codes:
             return {}
-        skus, products = await lock_sku_catalog_rows(db, sku_codes, include_deleted=not require_active)
+        skus, products, groups = await lock_pack_catalog(db, sku_codes, include_deleted=not require_active)
         rows = (await db.scalars(
             select(InventoryStock)
             .where(InventoryStock.sku_id.in_(skus), InventoryStock.is_deleted.is_(False))
@@ -131,7 +131,8 @@ class InventoryService:
             .execution_options(populate_existing=True)
         )).all()
         stocks = {row.sku_id: row for row in rows}
-        for sku_id, sku_code in sorted(sku_codes.items()):
+        expected = {**{sku_id: skus[sku_id].sku_code for sku_id in groups}, **sku_codes}
+        for sku_id, sku_code in sorted(expected.items()):
             sku = skus.get(sku_id)
             product = products.get(sku.catalog_product_id) if sku else None
             if (not sku or sku.sku_code != sku_code or not product or sku_id not in stocks
@@ -145,6 +146,16 @@ class InventoryService:
                     },
                 )
         return stocks
+
+    async def guard_pack_stock_change(self, db, sku_id, quantity_after):
+        """Check a stock writer's proposed value under the inventory locks it already holds."""
+        groups = await find_groups(db, (sku_id,))
+        if groups:
+            view = (await pack_stocks(db, groups))[sku_id]
+            if sku_id == view.group.case_sku_id:
+                view.check(cases_on_hand=quantity_after)
+            else:
+                view.check(bottles_on_hand=quantity_after)
 
     async def reserve_on_confirm(
         self,
@@ -406,18 +417,6 @@ class InventoryService:
         quantity = Decimal(str(quantity))
         quantity_before = stock.quantity_on_hand
         quantity_after = quantity_before - quantity
-        if quantity_after < Decimal("0.00"):
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail={
-                    "code": "INSUFFICIENT_STOCK",
-                    "message": (
-                        f"Insufficient stock for '{sku_code}': "
-                        f"requested {quantity}, available {quantity_before}"
-                    ),
-                },
-            )
-
         reservations: list[InventoryReservation] = []
         if order_item_id is not None:
             reservation_result = await db.execute(
@@ -430,6 +429,19 @@ class InventoryService:
                 .execution_options(populate_existing=True)
             )
             reservations = list(reservation_result.scalars().all())
+        if any(reservation.pending_split for reservation in reservations):
+            raise pack_refusal("PACK_SPLIT_REQUIRED", "Open the reserved sealed cases before shipping this order")
+        if quantity_after < Decimal("0.00"):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail={
+                    "code": "INSUFFICIENT_STOCK",
+                    "message": (
+                        f"Insufficient stock for '{sku_code}': "
+                        f"requested {quantity}, available {quantity_before}"
+                    ),
+                },
+            )
 
         reserved_quantity = sum((reservation.quantity for reservation in reservations), Decimal("0.00"))
         if reservations and reserved_quantity != quantity:

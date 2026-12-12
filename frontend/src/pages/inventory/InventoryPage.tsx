@@ -125,7 +125,7 @@ export function InventoryPage() {
                   <p className="font-medium text-gray-900">{s.quantity_reserved}</p>
                 </div>
                 <div className="text-right">
-                  <p className="text-xs text-gray-500">Available</p>
+                  <p className="text-xs text-gray-500">{s.orderable_quantity == null ? 'Available' : 'Unreserved on hand'}</p>
                   <div className="flex items-center justify-end gap-1">
                     <p className={`font-medium ${s.quantity_available < 10 ? 'text-red-600 font-bold' : 'text-gray-900'}`}>
                       {s.quantity_available}
@@ -136,6 +136,9 @@ export function InventoryPage() {
                   </div>
                 </div>
               </div>
+              {s.orderable_quantity != null && (
+                <p className="mt-2 text-sm text-gray-700">Available to order: {s.orderable_quantity}</p>
+              )}
 
               {hasUpdatePermission && (
                 <div className="mt-4 border-t border-gray-100 pt-3 flex justify-end">

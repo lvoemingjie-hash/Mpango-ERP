@@ -75,6 +75,7 @@ class ClientSellableUnitOption(BaseModel):
     in_stock: bool
     stock_level: StockLevel
     can_order: bool = Field(..., description="True if in stock AND priced for this retailer")
+    available_after_opening_case: bool = False
 
     model_config = {"from_attributes": True}
 

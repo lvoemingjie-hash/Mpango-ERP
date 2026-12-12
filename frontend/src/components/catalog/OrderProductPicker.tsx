@@ -93,7 +93,8 @@ export function OrderProductPicker({ selected, onAdd, onClose }: Props) {
                       <p className="break-words text-sm font-medium text-gray-900">{unit.package_quantity} &times; {unit.unit}</p>
                       <p className="break-all text-xs text-gray-500">{unit.sku_code}</p>
                       <p className={`mt-1 text-xs ${unit.stock_level === 'HIGH' ? 'text-green-700' : 'text-amber-700'}`}>
-                        {unit.stock_level === 'HIGH' ? 'In Stock' : unit.stock_level === 'MEDIUM' ? 'Limited Stock' : 'Low Stock'}
+                        {unit.available_after_opening_case ? 'Available after case opening' :
+                          unit.stock_level === 'HIGH' ? 'In Stock' : unit.stock_level === 'MEDIUM' ? 'Limited Stock' : 'Low Stock'}
                       </p>
                     </div>
                     <div className="min-w-0 text-right">

@@ -220,8 +220,9 @@ expiry and fresh pricing remain first-commit checks in submit_draft.
 
 async def _stock_warning(db, line):
     stock = (await db.execute(text(
-        'SELECT quantity_on_hand - quantity_reserved FROM inventory_stocks '
-        'WHERE sku_id=:sid AND is_deleted IS FALSE'
+        'SELECT COALESCE(pack.orderable_quantity, i.quantity_on_hand - i.quantity_reserved) '
+        'FROM inventory_stocks i LEFT JOIN inventory_pack_capacity pack ON pack.sku_id=i.sku_id '
+        'WHERE i.sku_id=:sid AND i.is_deleted IS FALSE'
     ), {'sid': UUID(line['sku_id'])})).scalar_one_or_none()
     return 'INSUFFICIENT_STOCK' if stock is None or Decimal(str(stock)) < line['quantity'] else None
 

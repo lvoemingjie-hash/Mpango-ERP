@@ -5,6 +5,7 @@ export interface StockView {
   quantity_on_hand: number;
   quantity_reserved: number;
   quantity_available: number;
+  orderable_quantity?: string | null;
   updated_at: string;
 }
 

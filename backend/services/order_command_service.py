@@ -573,6 +573,15 @@ class OrderCommandService:
     ) -> list[InventoryReservation]:
         """Create owned reservations from the ALREADY pre-locked stock rows
         (shared sorted-sku_id strategy — no inline locking here)."""
+        from services.pack_inventory import find_groups, pack_stocks, require_pack_capacity
+
+        pack = await pack_stocks(self.db, await find_groups(self.db, stocks), stocks)
+        quantities: dict[uuid.UUID, Decimal] = {}
+        for item in order.items:
+            sku_id = item.sellable_unit_id
+            quantities[sku_id] = quantities.get(sku_id, Decimal(0)) + Decimal(str(item.quantity))
+        require_pack_capacity(pack, quantities, code="INSUFFICIENT_AVAILABLE_STOCK", status_code=409)
+
         reserved: list[InventoryReservation] = []
         for item in sorted(
             order.items,
@@ -581,24 +590,28 @@ class OrderCommandService:
             stock = stocks[item.sellable_unit_id]
             quantity = Decimal(str(item.quantity))
             available = stock.quantity_on_hand - stock.quantity_reserved
-            if available < quantity:
+            view = pack.get(item.sellable_unit_id)
+            can_split = view is not None and item.sellable_unit_id == view.group.bottle_sku_id
+            if available < quantity and not can_split:
                 raise _conflict(
                     "INSUFFICIENT_AVAILABLE_STOCK",
                     f"Insufficient available stock for '{item.sku_code}': "
                     f"requested {quantity}, available {available}",
                 )
+            pending_split = max(Decimal(0), quantity - available) if can_split else Decimal(0)
             reservation = InventoryReservation(
                 order_id=order.id,
                 order_item_id=item.id,
                 sku_id=item.sellable_unit_id,
                 sku_code=item.sku_code,
                 quantity=quantity,
+                pending_split=pending_split,
                 status="reserved",
                 reference_type="order",
                 reference_id=order.id,
             )
             self.db.add(reservation)
-            stock.quantity_reserved = stock.quantity_reserved + quantity
+            stock.quantity_reserved = stock.quantity_reserved + quantity - pending_split
             reserved.append(reservation)
         await self.db.flush()
         return reserved
@@ -620,13 +633,14 @@ class OrderCommandService:
         reservations = list(result.scalars().all())
         for reservation in reservations:
             stock = stocks[reservation.sku_id]
-            if stock.quantity_reserved < reservation.quantity:
+            backed = reservation.quantity - reservation.pending_split
+            if stock.quantity_reserved < backed:
                 raise _conflict(
                     "RESERVATION_AGGREGATE_MISMATCH",
                     f"Aggregate reserved stock for '{reservation.sku_code}' "
                     "is lower than owned reservation quantity",
                 )
-            stock.quantity_reserved = stock.quantity_reserved - reservation.quantity
+            stock.quantity_reserved = stock.quantity_reserved - backed
             reservation.status = "released"
         await self.db.flush()
         return reservations

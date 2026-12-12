@@ -16,6 +16,7 @@ class StockViewRead(CamelModel):
     quantity_on_hand: Decimal
     quantity_reserved: Decimal
     quantity_available: Decimal
+    orderable_quantity: Decimal | None = None
     updated_at: datetime
 
 

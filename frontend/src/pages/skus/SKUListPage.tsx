@@ -23,6 +23,7 @@ import { AddSellableUnitModal } from './AddSellableUnitModal';
 import { SKUFormModal } from './SKUFormModal';
 import { ProductImage } from '@/components/catalog/ProductImage';
 import { SKUImportModal } from './SKUImportModal';
+import { CaseBottleBindingModal } from './CaseBottleBindingModal';
 
 export function SKUListPage() {
   const [products, setProducts] = useState<CatalogProduct[]>([]);
@@ -33,6 +34,7 @@ export function SKUListPage() {
   const [isPackagingOpen, setIsPackagingOpen] = useState(false);
   const [selectedProduct, setSelectedProduct] = useState<CatalogProduct | null>(null);
   const [selectedUnit, setSelectedUnit] = useState<SellableUnit | null>(null);
+  const [linking, setLinking] = useState<CatalogProduct | null>(null);
 
   const user = useAuthStore((state) => state.user);
   const canCreate = can(user, SKU_PERMISSIONS.CREATE);
@@ -85,7 +87,7 @@ export function SKUListPage() {
     <div className="min-w-0">
       <PageHeader
         title="Products (SKUs)"
-        description="Manage customer-facing products and their independently stocked packaging options."
+        description="Manage customer-facing products and sellable packaging."
         action={
           (canCreate || canImport || canUseIntake) && (
             <div className="flex flex-wrap items-center gap-2">
@@ -158,6 +160,9 @@ export function SKUListPage() {
                 <div className="flex flex-wrap gap-3 text-sm font-medium">
                   {canUpdate && <button onClick={() => editProduct(product)} className="text-primary-700">Edit product</button>}
                   {canCreate && <button onClick={() => addPackaging(product)} className="text-primary-700">Add packaging</button>}
+                  {user?.is_owner && product.is_active && product.sellable_units.some((unit) => unit.unit.trim().toLowerCase() === 'box') && (
+                    <button type="button" onClick={() => setLinking(product)} className="text-primary-700">Link cases and bottles</button>
+                  )}
                 </div>
               </div>
 
@@ -219,6 +224,7 @@ export function SKUListPage() {
         product={selectedProduct}
       />
       <SKUImportModal isOpen={isImportOpen} onClose={() => setIsImportOpen(false)} onSuccess={load} />
+      {linking && user?.is_owner && <CaseBottleBindingModal key={linking.id} product={linking} onClose={() => setLinking(null)} />}
       <AddSellableUnitModal
         isOpen={isPackagingOpen}
         product={selectedProduct}

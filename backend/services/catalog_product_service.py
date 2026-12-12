@@ -239,6 +239,9 @@ class CatalogProductService:
             # Concurrently soft-deleted between precheck and lock.
             raise HTTPException(status_code=404, detail={"code": "SELLABLE_UNIT_NOT_FOUND", "message": "Sellable unit not found"})
         unit = locked
+        from services.pack_inventory import protect_bound_definition
+        await protect_bound_definition(db, unit, unit=updates.get('unit'),
+                                       package_quantity=updates.get('package_quantity'))
         await ensure_unit_definition_change_allowed(
             db, sku=unit, new_unit=updates.get('unit'),
             new_package_quantity=updates.get('package_quantity'))

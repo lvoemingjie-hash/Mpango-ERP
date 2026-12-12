@@ -15,7 +15,7 @@
 #   phase 1c pgcrypto pre-install (admin, task DB, before/after catalog
 #            facts) — tests need it; app never gains public CREATE
 #   phase 2  migrate    (migration authority)    alembic through exactly
-#            047_owner_opening_stock + REPORTING_USER_PASSWORD (migration 011)
+#            048_pack_inventory + REPORTING_USER_PASSWORD (migration 011)
 #   phase 3  grants     (migration authority)    provisioner --apply-grants
 #   phase 4  verify     (read-only)              provisioner --verify
 #   phase 4b read-only capability probe          operator attributes and
@@ -410,7 +410,7 @@ plan = {
         {"phase": 1, "name": "provision", "tool": "backend/scripts/provision_runtime_db_roles.py", "mode": "--provision", "identity": "admin (maintenance DB)", "roles": [migrate_user, app_user]},
         {"phase": "1b", "name": "task operator supply", "tool": "psql via private stdin", "identity": "admin (maintenance DB)", "grants": ["LOGIN", "CREATEDB (task authorization)", "CREATEROLE (task authorization)", "SET-only membership of " + migrate_user + " (non-inheriting)"]},
         {"phase": "1c", "name": "pgcrypto pre-install", "tool": "psql admin on task DB", "identity": "admin", "evidence": "before/after pg_extension catalog facts"},
-        {"phase": 2, "name": "migrate", "tool": "alembic upgrade 047_owner_opening_stock", "head": "047_owner_opening_stock", "identity": "migration authority (database owner)"},
+        {"phase": 2, "name": "migrate", "tool": "alembic upgrade 048_pack_inventory", "head": "048_pack_inventory", "identity": "migration authority (database owner)"},
         {"phase": 3, "name": "apply-grants", "tool": "backend/scripts/provision_runtime_db_roles.py", "mode": "--apply-grants", "identity": "migration authority"},
         {"phase": 4, "name": "verify", "tool": "backend/scripts/provision_runtime_db_roles.py", "mode": "--verify", "identity": "read-only"},
         {"phase": "4b", "name": "capability probe", "tool": "read-only catalog SELECTs", "checks": ["operator rolcreatedb/rolcreaterole true, rolsuper/rolinherit false", "SET-only membership (set_option true, inherit_option false)"]},
@@ -639,16 +639,16 @@ PGCRYPTO_AFTER="$(run_psql "$ADMIN_USER" "$ADMIN_PASSWORD" "$TEST_DB" "SELECT co
 [ "$PGCRYPTO_AFTER" = "1" ] || refuse "pgcrypto not present after install (before=${PGCRYPTO_BEFORE}, after=${PGCRYPTO_AFTER})"
 echo "[supply] pgcrypto catalog facts: before=${PGCRYPTO_BEFORE} after=${PGCRYPTO_AFTER}"
 
-# ---- phase 2: migrations through exactly 047_owner_opening_stock as the migration authority ----
-echo "[supply] phase 2/5 migrate (migration authority; alembic upgrade 047_owner_opening_stock)"
+# ---- phase 2: migrations through exactly 048_pack_inventory as the migration authority ----
+echo "[supply] phase 2/5 migrate (migration authority; alembic upgrade 048_pack_inventory)"
 (
     cd "$REPO_ROOT/backend"
     export DATABASE_URL="$MIGRATE_URL" REPORTING_USER_PASSWORD="$REPORTING_PASSWORD"
-    poetry run alembic upgrade 047_owner_opening_stock 2>&1 | REDACTED_TOOL_PIPE
+    poetry run alembic upgrade 048_pack_inventory 2>&1 | REDACTED_TOOL_PIPE
 )
 HEAD_ROW="$(run_psql "$MIGRATE_USER" "$MIGRATE_PASSWORD" "$TEST_DB" "SELECT version_num FROM public.alembic_version")"
-[ "$HEAD_ROW" = "047_owner_opening_stock" ] || refuse "alembic head is '$HEAD_ROW', expected exactly 047_owner_opening_stock"
-echo "[supply] alembic head verified: 047_owner_opening_stock"
+[ "$HEAD_ROW" = "048_pack_inventory" ] || refuse "alembic head is '$HEAD_ROW', expected exactly 048_pack_inventory"
+echo "[supply] alembic head verified: 048_pack_inventory"
 
 # ---- phase 3: minimum runtime grants ----------------------------------------
 echo "[supply] phase 3/5 apply-grants (migration authority)"

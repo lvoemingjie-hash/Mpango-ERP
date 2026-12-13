@@ -10,9 +10,9 @@ from core.domain.pack_pricing import (
 )
 
 CUSTOMER, OTHER, GROUP, CASE, BOTTLE = (UUID(int=i) for i in range(1, 6))
-BASE = PackPrices(GROUP, SkuPrice(CASE, 7, Decimal(120)), SkuPrice(BOTTLE, 3, None), 12, 2)
-AUTO = replace(BASE, mode=PricingMode.ALLOW_CASE_FALLBACK)
-EXPLICIT = replace(BASE, mode=PricingMode.EXPLICIT_ONLY)
+BASE = PackPrices(GROUP, SkuPrice(CASE, 7, Decimal(120)), SkuPrice(BOTTLE, 3, None), 12, 0)
+AUTO = replace(BASE, mode=PricingMode.ALLOW_CASE_FALLBACK, policy_revision=2)
+EXPLICIT = replace(BASE, mode=PricingMode.EXPLICIT_ONLY, policy_revision=1)
 
 
 def quote(prices, *, currency='KES', cases=0, bottles=1, customer=CUSTOMER):
@@ -58,7 +58,7 @@ def test_only_explicit_opt_in_can_activate_override_without_base():
     assert quote(replace(EXPLICIT, bottle=bottle)).total == 11
     with_base = replace(bottle, base=Decimal(12))
     assert quote(replace(BASE, bottle=with_base)).total == 11
-    disabled = replace(BASE, mode=PricingMode.NO_BOTTLE_SALE, bottle=with_base)
+    disabled = replace(BASE, mode=PricingMode.NO_BOTTLE_SALE, policy_revision=1, bottle=with_base)
     refused('BOTTLE_SALE_DISABLED', disabled, cases=1)
     assert quote(disabled, cases=1, bottles=0).total == 120
 
@@ -136,6 +136,18 @@ def test_derived_dependency_detects_aba_but_independent_price_has_no_case_depend
 @pytest.mark.parametrize('quantity', [-1, 0, 10001, True, 1.0])
 def test_no_empty_or_invalid_quantities(quantity):
     refused('INVALID_QUANTITY', AUTO, bottles=quantity)
+
+
+@pytest.mark.parametrize('mode', list(PricingMode))
+def test_revision_zero_is_reserved_for_legacy(mode):
+    legacy = mode == PricingMode.LEGACY
+    prices = replace(BASE, mode=mode, policy_revision=0 if legacy else 1)
+    assert quote(prices, cases=1, bottles=0).policy_revision == prices.policy_revision
+    if mode == PricingMode.ALLOW_CASE_FALLBACK:
+        assert quote(prices).total == 10
+    invalid = replace(prices, policy_revision=2 if legacy else 0)
+    refused('PACK_PRICING_INVALID', invalid)
+    refused('PACK_PRICING_INVALID', invalid, cases=1, bottles=0)
 
 
 def test_binding_and_policy_must_be_valid():

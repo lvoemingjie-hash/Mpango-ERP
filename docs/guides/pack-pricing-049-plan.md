@@ -19,15 +19,52 @@ rows require positive revision and both audit fields. Keep original binding
 creator and creation time intact. No derived unit prices, stock conversions,
 order rewrites or historical price backfills. Existing group uniqueness suffices.
 
-Owners can choose only the three non-legacy modes. Preview previously dormant
-customer overrides before opt-in. Check expected policy and both SKU revisions
-under locks. On actual policy change increment revision exactly once, including
-changes back to an earlier mode. Preserve the same version on a no-op. In the
-same transaction record tenant, group, old/new mode and revision, actor, time
-and request ID in a durable audit trail. Last-editor columns alone are not a
-history. Verify the existing audit sink supports atomic append before enabling
-writes; if not, obtain approval for a tenant event table unique on group and
-revision. Audit failure must roll back the edit.
+Enforce the two row shapes above in a single validated CHECK. Existing and new
+groups start at `LEGACY/0`; owners may select only the three non-legacy modes.
+Before opt-in, show the owner which dormant overrides would become effective,
+including customer, currency, amount and resulting source. Require explicit
+acceptance bound to the group, target mode, policy and both SKU revisions.
+Refresh the preview if any of these changed. Never expose it to other buyers.
+
+## Write and replay contract
+
+1. Derive the tenant and actor from current authenticated context, verify the
+   schema and call `StaffManagementService.require_owner` even for replays.
+   Scope the request key digest by operation, tenant and group. Serialize that
+   digest with a transaction advisory lock before reading the prior event.
+2. Match tenant, group (`subject_id`), event type and digest. Compare an intent
+   fingerprint covering the verified actor, target mode, expected revisions and
+   accepted preview. Return the original result on a match, reject conflicting
+   reuse and fail closed on duplicate rows. Do this before stale-version checks.
+3. For new requests take complete catalog locks in existing order, lock the
+   group, re-read the binding and check expected versions. A same-mode save
+   changes neither version nor editor/time and appends no change event. A
+   delayed no-op retry with a stale expected revision must not reapply a mode.
+   If exact no-op receipt replay is required, authorize separate durable request
+   receipts rather than creating fictitious change events.
+4. On a real transition increment once; never recycle versions or return to
+   `LEGACY` (fallback/1 -> disabled/2 -> fallback/3). Set the verified owner
+   and DB timestamp. In the same transaction and session call `audit` with
+   `pack_pricing_policy_changed`, group UUID, old/new modes and revisions,
+   request digest and fingerprint. The existing table supplies tenant, actor,
+   event ID and time. Roll back both writes on either failure. Do not log raw
+   keys, customer lists, prices, credentials or tokens.
+
+Reuse `public.staff_stock_audit_events` from 043, not a new audit table. Its
+append helper provides neither authorization nor deduplication. The shared app
+role has SELECT across tenants without RLS. Any future read must verify the
+current owner, force tenant, group and event-type predicates, and project only
+approved fields; never return raw JSON. Regression-test employee and foreign
+tenant access, including pagination and cache separation.
+
+For defense in depth seek separate approval for partial unique indexes scoped
+to this event type on `(tenant_id, subject_id, details->>'key_digest')` and
+`(tenant_id, subject_id, details->>'new_revision')`. Require non-null group and
+canonical non-null JSON values for this event type; NULL can evade uniqueness.
+Preflight duplicates, migration authority on the public table and catalog
+readiness checks. Do not edit 043. Without indexes the guarantee depends on
+every writer following the same locking protocol. No general audit uniqueness
+constraint is appropriate for unrelated staff events.
 
 ## Migration and readiness
 
@@ -37,7 +74,8 @@ revision. Audit failure must roll back the edit.
    and scoped role checks, including the supported development schema. Preflight
    unexpected column shapes, duplicate registrations and table lock budget.
 2. Existing groups and new bindings start in `LEGACY`. Verify counts, binding
-   keys and unchanged stock, prices and sales records before and after upgrade.
+   keys, `LEGACY/0` with null editor/time, and unchanged stock, prices and sales
+   records before and after upgrade.
    Test empty and populated tenants, missing tables, invalid constraints and
    interrupted upgrade on isolated PostgreSQL 16.
 3. In `backend/scripts/bootstrap_tenant_schema.py` verify the new head, then
@@ -79,3 +117,13 @@ build. Never drop fields or reset to `LEGACY` to recover availability.
 5. Add owner preview, explicit policy selection, independent price removal and
    retailer source labels. Run two-session lock tests in both directions, mixed
    versions, rollback drills and historical amount regression before activation.
+
+## Future boundaries
+
+Keep pricing independent of inventory opening, reservations and movements.
+A future third level would require explicit unit relationships, unambiguous
+conversion paths and versioned provenance per step, not an implicit chain of
+stock operations. Future owner-authorized unit rounding must specify currency,
+increment, direction and version in the quote basis. Until separately approved,
+reject non-exact division. Order settlement rounding and cash write-offs are
+separate financial decisions. No generalized rule engine is required here.

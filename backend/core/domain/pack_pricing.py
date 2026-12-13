@@ -123,6 +123,8 @@ def price_pack(prices: PackPrices, *, retailer_id: UUID, currency: str,
         type(v) is not int or v < 0 for v in (prices.policy_revision, case.revision, bottle.revision)
     ):
         raise PriceRefused('PACK_PRICING_INVALID')
+    if (prices.mode == PricingMode.LEGACY) != (prices.policy_revision == 0):
+        raise PriceRefused('PACK_PRICING_INVALID')
     if any(type(q) is not int or not 0 <= q <= 10000 for q in (cases, bottles)) or not (cases or bottles):
         raise PriceRefused('INVALID_QUANTITY')
     if bottles and prices.mode == PricingMode.NO_BOTTLE_SALE:

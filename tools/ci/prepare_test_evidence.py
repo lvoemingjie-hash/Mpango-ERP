@@ -861,7 +861,8 @@ REUSE_9E66_APPROVED_REF = "9e66de28ec4a69179d7d8e82fabe14143989bdcb"
 REUSE_220AE_APPROVED_REF = "220ae29284ae350540a944c89419c14170185687"
 REUSE_F0F6_APPROVED_REF = "f0f6ae4a639e6cb5037348c74592ba021b942b4b"
 REUSE_AF20074A_APPROVED_REF = "af20074acecb4a875e9f2fcf171d5b70bf5bccf8"
-REUSE_LIVE_APPROVED_REF = "9094f468b0467d0ff56d2c7e2d4be2a81f789e95"
+REUSE_9094F468_APPROVED_REF = "9094f468b0467d0ff56d2c7e2d4be2a81f789e95"
+REUSE_LIVE_APPROVED_REF = "974ab736824be0444549c7e18ced1049cb53b233"
 REUSE_5033_APPROVED_REF = "5033e2cd039af3b989418ae0a57133a6355ca42c"
 REUSE_PREVIOUS_APPROVED_REF = "3a26b6d6baa2b73ecc044c3ffd30f4bb9f670a37"
 # CTO-AUTH-MVP-B789AD06-048-REBIND-CORRECTION-R4-20261213: archived intake
@@ -3630,7 +3631,7 @@ def _reuse_expected_metadata(repo):
     # Preserve the complete prior metadata layer before rolling authority.
     expected["previous_f0f6ae4a_rebind_alignment"] = json.loads(json.dumps(expected))
     authority = "CTO-AUTH-MVP-9094F468-048-SOURCE-REBIND-ZCODEW-R3-20261213"
-    fixed = REUSE_LIVE_APPROVED_REF
+    fixed = REUSE_9094F468_APPROVED_REF
     expected.update(record="CURRENT_9094F468_048_SOURCE_REBIND_REFREEZE_V1", authorization=authority,
                     intake_version=28, product_anchor=fixed,
                     intake_status="DRIFT_LIMITED_TO_ONE_REVIEWED_TEST_FILE__048_SOURCE_REBIND_AND_4800_REFREEZE_AUTHORIZED")
@@ -3662,6 +3663,45 @@ def _reuse_expected_metadata(repo):
         "4800 is the collected selection size, not a pass count; RC4-TEST-SELECTION.json stays untouched at its historical record; no hosted CI, backend body run, independent acceptance or release is claimed by this layer.",
     ]
     expected["previous_9094f468_refreeze_alignment"] = json.loads(json.dumps({
+        key: expected[key] for key in (
+            "record", "authorization", "intake_status", "intake_version", "product_anchor",
+            "current_source_intake", "selection_binding", "ordinary_canonical_status",
+            "fixed_source_alignment", "fixed_live_source", "current_ci_alignment",
+            "current_collection_binding", "explicit_non_claims",
+        )
+    }))
+    # Preserve the complete prior metadata layer before rolling authority.
+    expected["previous_9094f468_rebind_baseline"] = json.loads(json.dumps(expected))
+    authority = "CTO-AUTH-MVP-974AB736-048-SOURCE-REBIND-R2-20261213"
+    fixed = REUSE_LIVE_APPROVED_REF
+    expected.update(record="CURRENT_974AB736_048_FINAL_SOURCE_REBIND_V1", authorization=authority,
+                    intake_version=29, product_anchor=fixed,
+                    intake_status="DRIFT_LIMITED_TO_TWO_REVIEWED_TEST_FILES__048_FINAL_SOURCE_REBIND_AUTHORIZED")
+    expected["fixed_source_alignment"].update(
+        whole_backend_frontend_comparison_source=fixed, live_comparison_authority=authority)
+    expected["fixed_live_source"].update(
+        source_ref=fixed, backend_tree=live_oid(":backend"), frontend_tree=live_oid(":frontend"),
+        current_native_collect="NO_NEW_COLLECTION__SELECTION_4800_AND_267_ORDINARY_FILES_UNCHANGED_AT_974AB736")
+    expected["current_source_intake"] = dict(expected["fixed_live_source"],
+        authorization=authority, source_tree=live_oid("^{tree}"), source_parent=live_oid("^"),
+        source_contract_commit=fixed, independent_v3_this_intake="NOT_RUN")
+    expected["selection_binding"].update(authority=authority, source_ref=fixed)
+    expected["current_collection_binding"].update(
+        source_ref=fixed, node_counts=CURRENT_COLLECTION_COUNTS,
+        canonical_sha256=CANONICAL_NODEID_SHA256, ordered_nodeid_sha256=CURRENT_ORDERED_NODEID_SHA256)
+    expected["current_ci_alignment"].update(
+        authority=authority, fixed_source=fixed, previous_live_source=REUSE_9094F468_APPROVED_REF,
+        source_ref=fixed, node_counts=CURRENT_COLLECTION_COUNTS,
+        file_counts=CURRENT_COLLECTION_FILE_COUNTS,
+        selection_counts={"tracked": 295, "selected": 288, "ordinary": 267,
+                          "dedicated": 21, "ignored": 6, "non_executing": 1, "unknown": 0},
+        native_collection_source_ref=fixed)
+    expected["explicit_non_claims"] = [
+        "The CTO ruling moves the LIVE approved source reference from 9094f468 to 974ab736 (tree eda88d82, parent 2c33e217); the drift is exactly the two reviewed test files tests/order_state_r1/test_prelock.py and tests/test_sku_m1_api_rbac.py; backend/frontend product and migration bytes are unchanged versus 9094f468.",
+        "The five-leg frozen selection is unchanged verbatim: 1767/1687/819/421/106 nodes, 4800 total, 267 ordinary files, every canonical and ordered digest identical; zero removals and zero cross-leg moves; the collected nodeid sets at 974ab736 were re-verified digest-for-digest during independent RED3 R1 verification.",
+        "No hosted CI, backend body run, independent acceptance or release is claimed by this layer; 4800 remains the collected selection size, not a pass count.",
+    ]
+    expected["previous_974ab736_source_rebind_alignment"] = json.loads(json.dumps({
         key: expected[key] for key in (
             "record", "authorization", "intake_status", "intake_version", "product_anchor",
             "current_source_intake", "selection_binding", "ordinary_canonical_status",

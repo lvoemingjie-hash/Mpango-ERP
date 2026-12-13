@@ -1,9 +1,8 @@
-"""F1: fulfill/return pre-lock discipline — ALL distinct stock rows locked
+"""Fulfill/cancel pre-lock discipline: ALL distinct stock rows locked
 in one global (sorted sku_id) order BEFORE any inventory write."""
 from __future__ import annotations
 
-import uuid
-from decimal import Decimal
+import asyncio
 from http import HTTPStatus
 
 import pytest
@@ -19,6 +18,67 @@ from tests.order_state_r1.support import (
 )
 
 pytestmark = pytest.mark.asyncio
+
+
+def _observe_prelock(monkeypatch, schema, tenant_id, sku_ids, oracle):
+    from services.inventory_service import InventoryService
+
+    expected = sorted(sku_ids)
+    low, high = expected
+    real_lock = InventoryService.lock_stocks
+    completed = False
+    checked = False
+
+    async def observe(self, db, sku_codes, **kwargs):
+        nonlocal completed
+        if completed:  # Fulfillment reuses the helper for individual deductions.
+            return await real_lock(self, db, sku_codes, **kwargs)
+        pid = await db.scalar(text('SELECT pg_backend_pid()'))
+        async with await _second_session(schema, tenant_id) as probe:
+            # Hold the larger row. While the batch waits for it, the smaller
+            # row must already be unavailable to this independent transaction.
+            held = await probe.scalar(text(
+                'SELECT sku_id FROM inventory_stocks WHERE sku_id=:high FOR UPDATE NOWAIT'
+            ), {'high': high})
+            assert str(held) == high
+            batch = asyncio.create_task(real_lock(self, db, sku_codes, **kwargs))
+            try:
+                async with asyncio.timeout(8):
+                    while not await probe.scalar(text(
+                        'SELECT pg_backend_pid() = ANY(pg_blocking_pids(:pid))'
+                    ), {'pid': pid}):
+                        if batch.done():
+                            pytest.fail(f'{oracle} batch did not wait for upper SKU: {batch.result().keys()}')
+                        await asyncio.sleep(0.01)
+                available = await probe.scalar(text(
+                    'SELECT sku_id FROM inventory_stocks WHERE sku_id=:low FOR UPDATE SKIP LOCKED'
+                ), {'low': low})
+                assert available is None, f'{oracle} lower SKU not locked before upper SKU'
+                await probe.rollback()
+                stocks = await asyncio.wait_for(batch, 8)
+            finally:
+                if not batch.done():
+                    batch.cancel()
+                    await asyncio.gather(batch, return_exceptions=True)
+        assert [str(row.sku_id) for row in stocks.values()] == expected, f'{oracle} wrong batch'
+        completed = True
+        return stocks
+
+    async def before_write():
+        nonlocal checked
+        if not checked:
+            assert completed, f'{oracle} first write before complete prelock'
+            async with await _second_session(schema, tenant_id) as probe:
+                sql = 'SELECT sku_id FROM inventory_stocks WHERE sku_id IN (:low,:high)'
+                params = {'low': low, 'high': high}
+                rows = (await probe.scalars(text(sql), params)).all()
+                assert sorted(map(str, rows)) == expected
+                assert not (await probe.scalars(text(sql + ' FOR UPDATE SKIP LOCKED'), params)).all(), oracle
+            checked = True
+            print(f'{oracle} lower held during upper wait; both locked before write: {expected}')
+
+    monkeypatch.setattr(InventoryService, 'lock_stocks', observe)
+    return before_write, lambda: checked
 
 
 async def test_fulfill_prelocks_all_stocks_before_first_write(
@@ -44,36 +104,19 @@ async def test_fulfill_prelocks_all_stocks_before_first_write(
 
     from services.inventory_service import InventoryService
 
-    events: list[tuple[str, str]] = []
-    real_lock = InventoryService._locked_stock_by_sku_id
+    before_write, checked = _observe_prelock(monkeypatch, schema, _ws, (sid_a, sid_z), 'OSR1-M9-ORACLE')
     real_deduct = InventoryService.deduct_on_fulfillment
 
-    async def spy_lock(self, db_, *, sku_id, sku_code, require_active=False):
-        events.append(("lock", str(sku_id)))
-        return await real_lock(self, db_, sku_id=sku_id, sku_code=sku_code,
-                               require_active=require_active)
-
     async def spy_deduct(self, db_, **kwargs):
-        events.append(("deduct", str(kwargs.get("sellable_unit_id"))))
+        await before_write()
         return await real_deduct(self, db_, **kwargs)
 
-    monkeypatch.setattr(InventoryService, "_locked_stock_by_sku_id", spy_lock)
     monkeypatch.setattr(InventoryService, "deduct_on_fulfillment", spy_deduct)
 
     resp = await http_action(r1_client, token, oid, "fulfill")
     assert resp.status_code == HTTPStatus.OK, resp.text
 
-    locks = [v for kind, v in events if kind == "lock"]
-    first_deduct = next(i for i, (kind, _) in enumerate(events) if kind == "deduct")
-    locks_before_first_write = [v for kind, v in events[:first_deduct] if kind == "lock"]
-
-    expected_sorted = sorted({sid_a, sid_z})
-    assert sorted(locks_before_first_write) == expected_sorted, (
-        f"OSR1-M9-ORACLE prelock set incomplete before first inventory "
-        f"write: events={events}")
-    assert locks_before_first_write == expected_sorted, (
-        f"OSR1-M9-ORACLE prelock order not global-sorted: "
-        f"{locks_before_first_write}")
+    assert checked(), 'no deduction observed'
 
 
 async def test_cancel_prelocks_all_stocks_in_global_order(
@@ -81,8 +124,6 @@ async def test_cancel_prelocks_all_stocks_in_global_order(
 ):
     """F2/M13 oracle: cancel pre-locks every distinct stock row in ONE
     global sorted-sku_id order BEFORE the first reservation-release write."""
-    from tests.order_state_r1.support import reservation_vector
-
     db, reg = s2_clean_db
     token = await osd1_cashier_token(r1_client, cashier_identity)
     ret_id, schema, _ws = await make_bound_retailer(db, provisioned_pool, reg)
@@ -93,33 +134,18 @@ async def test_cancel_prelocks_all_stocks_in_global_order(
                                    {"sku_code": sku_a, "quantity": 2}])
     assert (await http_action(r1_client, token, oid, "confirm")).status_code == 200
 
-    from services.inventory_service import InventoryService
     from services.order_command_service import OrderCommandService
 
-    events: list[tuple[str, str]] = []
-    real_lock = InventoryService._locked_stock_by_sku_id
+    before_write, checked = _observe_prelock(monkeypatch, schema, _ws, (sid_a, sid_z), 'OSR1-M13-ORACLE')
     real_release = OrderCommandService._release_reservations
 
-    async def spy_lock(self, db_, *, sku_id, sku_code, require_active=False):
-        events.append(("lock", str(sku_id)))
-        return await real_lock(self, db_, sku_id=sku_id, sku_code=sku_code,
-                               require_active=require_active)
-
     async def spy_release(self, order, stocks):
-        events.append(("release", "start"))
+        await before_write()
         return await real_release(self, order, stocks)
 
-    monkeypatch.setattr(InventoryService, "_locked_stock_by_sku_id", spy_lock)
     monkeypatch.setattr(OrderCommandService, "_release_reservations", spy_release)
 
     resp = await http_action(r1_client, token, oid, "cancel")
     assert resp.status_code == 200, resp.text
 
-    first_write = next((i for i, (kind, _) in enumerate(events)
-                        if kind == "release"), None)
-    assert first_write is not None, f"no release observed: {events}"
-    locks_before = [v for kind, v in events[:first_write] if kind == "lock"]
-    expected = sorted({sid_a, sid_z})
-    assert locks_before == expected, (
-        f"OSR1-M13-ORACLE cancel prelock wrong/incomplete: "
-        f"{locks_before} != {expected}; events={events}")
+    assert checked(), 'no release observed'

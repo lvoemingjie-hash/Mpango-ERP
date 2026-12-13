@@ -169,7 +169,7 @@ def test_alembic_head_includes_owner_credential_setup_tokens():
     config = Config(str(ALEMBIC_INI_PATH))
     script = ScriptDirectory.from_config(config)
 
-    head = "048_pack_inventory"
+    head = "049_pack_pricing"
     assert script.get_heads() == [head]
     assert "028_owner_credential_setup_tokens" in {
         migration.revision for migration in script.iterate_revisions(head, "base")

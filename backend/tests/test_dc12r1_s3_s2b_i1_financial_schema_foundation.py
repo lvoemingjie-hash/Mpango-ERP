@@ -485,14 +485,14 @@ class TestConcurrency:
 
 
 class TestMigrationHead:
-    """The current profile has exactly the frozen 048 head; node names remain historical."""
+    """The current profile has exactly the 049 head; node names remain historical."""
 
     async def test_head_is_038(self):
         async with AsyncSessionLocal() as db:
             revisions = (await db.execute(text(
                 "SELECT version_num FROM public.alembic_version"
             ))).scalars().all()
-            assert revisions == ["048_pack_inventory"]
+            assert revisions == ["049_pack_pricing"]
 
     async def test_sole_head(self):
         async with AsyncSessionLocal() as db:

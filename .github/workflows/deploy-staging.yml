@@ -47,8 +47,8 @@ jobs:
           - shard: runtime-a
             job-timeout-minutes: 50
             pytest-timeout: 40m
-            expected-files: "101"
-            expected-nodes: "1754"
+            expected-files: "102"
+            expected-nodes: "1767"
           - shard: runtime-b
             job-timeout-minutes: 25
             pytest-timeout: 18m

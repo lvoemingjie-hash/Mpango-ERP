@@ -180,7 +180,7 @@ REUSE_664_CURRENT_COLLECTION_FILE_COUNTS = {
 # measured by the local five-leg collect-only at the b4820cb7 successor.
 CANONICAL_NODEID_SHA256 = {
     **REUSE_664_CANONICAL_NODEID_SHA256,
-    "runtime-a": "198a52777c93b4e8c0ea6b52fc715a5659f4cf7050aed9c943c542dcfabb2947",
+    "runtime-a": "3fb94c28054146283729ac338dd1a987ca4d7920cc3625d4cd62bd6f76f36003",
     "invariants-jwt": "55d3813057ec792f7d6ffa596af4d39828f6363f5c39f92266bc02316909ea3c",
     "runtime-b": "76073ad40ab8306a0cb557b6cac06f3443220f3b65727d49a66468779eeb8e04",
     "topology": "552863f3ff7bf4a7df8b9a5a93c68db71bd2ef046da3c20b8f97d6acdbe87ad1",
@@ -188,7 +188,7 @@ CANONICAL_NODEID_SHA256 = {
 }
 CURRENT_COLLECTION_COUNTS = {
     **REUSE_664_CURRENT_COLLECTION_COUNTS,
-    "runtime-a": 1754,
+    "runtime-a": 1767,
     "invariants-jwt": 421,
     "runtime-b": 1687,
     "topology": 819,
@@ -196,7 +196,7 @@ CURRENT_COLLECTION_COUNTS = {
 }
 CURRENT_ORDERED_NODEID_SHA256 = {
     **REUSE_664_CURRENT_ORDERED_NODEID_SHA256,
-    "runtime-a": "ce753edf4eda46642db36d1319c91ac2446391e46558fe797844b7901a28241b",
+    "runtime-a": "5dd3747b57fff791bc8eed9881a0c700025be39074f41384b64d74c226e45e9a",
     "invariants-jwt": "318c00158ce0cd17366fee4a98a2243eefdcee0e5689b9af46fa8174ecae9e99",
     "runtime-b": "f07b4df50845ab45a58abd9a36ec73e2952f574d6ff08e5454b9a00794ba165d",
     "topology": "9cba74eb8dcf5f1d355d06d5265e3511a9c63fb441c832070fbfa6d5fadcdcc2",
@@ -204,7 +204,7 @@ CURRENT_ORDERED_NODEID_SHA256 = {
 }
 CURRENT_COLLECTION_FILE_COUNTS = {
     **REUSE_664_CURRENT_COLLECTION_FILE_COUNTS,
-    "runtime-a": 101,
+    "runtime-a": 102,
     "invariants-jwt": 23,
     "runtime-b": 96,
     "topology": 40,
@@ -859,7 +859,9 @@ REUSE_DDD5_APPROVED_REF = "ddd5f1b2c8936b44d9d3fa2618d22198dd2ca453"
 REUSE_B482_APPROVED_REF = "b4820cb7acccf3ee1f3f8c3324598022859dcbc5"
 REUSE_9E66_APPROVED_REF = "9e66de28ec4a69179d7d8e82fabe14143989bdcb"
 REUSE_220AE_APPROVED_REF = "220ae29284ae350540a944c89419c14170185687"
-REUSE_LIVE_APPROVED_REF = "f0f6ae4a639e6cb5037348c74592ba021b942b4b"
+REUSE_F0F6_APPROVED_REF = "f0f6ae4a639e6cb5037348c74592ba021b942b4b"
+REUSE_AF20074A_APPROVED_REF = "af20074acecb4a875e9f2fcf171d5b70bf5bccf8"
+REUSE_LIVE_APPROVED_REF = "9094f468b0467d0ff56d2c7e2d4be2a81f789e95"
 REUSE_5033_APPROVED_REF = "5033e2cd039af3b989418ae0a57133a6355ca42c"
 REUSE_PREVIOUS_APPROVED_REF = "3a26b6d6baa2b73ecc044c3ffd30f4bb9f670a37"
 # Versioned fixed expectation travels with this tool, not an unavailable side commit.
@@ -3498,7 +3500,7 @@ def _reuse_expected_metadata(repo):
         )
     }))
     authority = "CTO-AUTH-MVP-AF20074A-047-SUPPLY-AND-COLLECT-ZCODEW-R1-20261208"
-    fixed = REUSE_LIVE_APPROVED_REF
+    fixed = REUSE_AF20074A_APPROVED_REF
     expected.update(record="CURRENT_AF20074A_047_SUPPLY_REBIND_V1", authorization=authority,
                     intake_version=24, product_anchor=fixed,
                     intake_status="DRIFT_LIMITED_TO_047_SUPPLY_AND_TEST_CONTRACT_CORRECTIONS__REBIND_AUTHORIZED")
@@ -3533,7 +3535,7 @@ def _reuse_expected_metadata(repo):
         )
     }))
     authority = "CTO-AUTH-MVP-047-REFREEZE-HOSTED-TEST-ONLY-ZCODEW-R1-20261208"
-    fixed = REUSE_LIVE_APPROVED_REF
+    fixed = REUSE_AF20074A_APPROVED_REF
     expected.update(record="CURRENT_AF20074A_047_REFREEZE_V1", authorization=authority,
                     intake_version=25, product_anchor=fixed,
                     intake_status="FIVE_LEG_REFROZEN_4767_TO_4787__OPENING_AND_CONTINUITY_NODES_ADMITTED")
@@ -3568,7 +3570,7 @@ def _reuse_expected_metadata(repo):
         )
     }))
     authority = "CTO-AUTH-MVP-F0F6-047-FIXTURE-SOURCE-REBIND-ZCODEW-R1-20261209"
-    fixed = REUSE_LIVE_APPROVED_REF
+    fixed = REUSE_F0F6_APPROVED_REF
     expected.update(record="CURRENT_F0F6AE4A_047_FIXTURE_REBIND_V1", authorization=authority,
                     intake_version=27, product_anchor=fixed,
                     intake_status="DRIFT_LIMITED_TO_17_TEST_FILES__047_FIXTURE_SOURCE_REBIND_AUTHORIZED")
@@ -3594,6 +3596,43 @@ def _reuse_expected_metadata(repo):
         "The five-leg frozen selection remains the 4767 values pending native collection on f0f6ae4a bytes; measured counts and digests are reported for CTO re-freeze adjudication and are not self-approved.",
         "No hosted CI, backend body run, independent acceptance or release is claimed.",
     ]
+    # Preserve the complete prior metadata layer before rolling authority.
+    expected["previous_f0f6ae4a_rebind_alignment"] = json.loads(json.dumps(expected))
+    authority = "CTO-AUTH-MVP-9094F468-048-SOURCE-REBIND-ZCODEW-R3-20261213"
+    fixed = REUSE_LIVE_APPROVED_REF
+    expected.update(record="CURRENT_9094F468_048_SOURCE_REBIND_REFREEZE_V1", authorization=authority,
+                    intake_version=28, product_anchor=fixed,
+                    intake_status="DRIFT_LIMITED_TO_ONE_REVIEWED_TEST_FILE__048_SOURCE_REBIND_AND_4800_REFREEZE_AUTHORIZED")
+    expected["fixed_source_alignment"].update(
+        whole_backend_frontend_comparison_source=fixed, live_comparison_authority=authority)
+    expected["fixed_live_source"].update(
+        source_ref=fixed, backend_tree=live_oid(":backend"), frontend_tree=live_oid(":frontend"),
+        current_native_collect="FIVE_LEG_NATIVE_COLLECT_AT_9094F468__RUNTIME_A_GAINED_13_PACK_REALLOCATION_NODES__FOUR_LEGS_BYTE_IDENTICAL")
+    expected["current_source_intake"] = dict(expected["fixed_live_source"],
+        authorization=authority, source_tree=live_oid("^{tree}"), source_parent=live_oid("^"),
+        source_contract_commit=fixed, independent_v3_this_intake="NOT_RUN")
+    expected["selection_binding"].update(authority=authority, source_ref=fixed)
+    expected["current_collection_binding"].update(
+        source_ref=fixed, node_counts=CURRENT_COLLECTION_COUNTS,
+        canonical_sha256=CANONICAL_NODEID_SHA256, ordered_nodeid_sha256=CURRENT_ORDERED_NODEID_SHA256)
+    expected["current_ci_alignment"].update(
+        authority=authority, fixed_source=fixed, previous_live_source=REUSE_F0F6_APPROVED_REF,
+        source_ref=fixed, node_counts=CURRENT_COLLECTION_COUNTS,
+        file_counts=CURRENT_COLLECTION_FILE_COUNTS,
+        native_collection_source_ref=fixed)
+    expected["explicit_non_claims"] = [
+        "The CTO ruling moves the LIVE approved source reference from f0f6ae4a to 9094f468 (tree 5f89e6b4, parent a8a95d96); the drift versus f0f6ae4a is exactly the deferred S1_FROZEN_BASE read in tests/s1_pricing_quote/test_migration.py, and backend/frontend product and migration bytes are unchanged versus a8a95d96.",
+        "The CTO-approved refreeze moves 4787 to 4800: runtime-a becomes 102 files / 1767 nodes with canonical 3fb94c28054146283729ac338dd1a987ca4d7920cc3625d4cd62bd6f76f36003 and ordered 5dd3747b57fff791bc8eed9881a0c700025be39074f41384b64d74c226e45e9a (the 13 test_pack_reallocation.py nodes); runtime-b 96/1687, topology 40/819, invariants-jwt 23/421 and task-managed-pg 6/106 keep their frozen files, node sets, canonical and ordered digests verbatim; zero removals and zero cross-leg moves.",
+        "4800 is the collected selection size, not a pass count; RC4-TEST-SELECTION.json stays untouched at its historical record; no hosted CI, backend body run, independent acceptance or release is claimed by this layer.",
+    ]
+    expected["previous_9094f468_refreeze_alignment"] = json.loads(json.dumps({
+        key: expected[key] for key in (
+            "record", "authorization", "intake_status", "intake_version", "product_anchor",
+            "current_source_intake", "selection_binding", "ordinary_canonical_status",
+            "fixed_source_alignment", "fixed_live_source", "current_ci_alignment",
+            "current_collection_binding", "explicit_non_claims",
+        )
+    }))
     return expected
 
 

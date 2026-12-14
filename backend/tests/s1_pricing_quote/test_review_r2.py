@@ -195,14 +195,32 @@ async def test_multiple_heads_both_checkers_refuse_without_pk_change(world):
 
 
 def test_revision_contract_finite_consistency():
-    source = (BACKEND / 'scripts/bootstrap_tenant_schema.py').read_text()
     from scripts.runtime_readiness_gate import REQUIRED_REVISION
-    module = ast.parse((BACKEND / 'alembic/versions/042_order_negotiation_proposals.py').read_text())
-    revisions = [n.value.value for n in module.body if isinstance(n, ast.Assign)
-                 and any(isinstance(t, ast.Name) and t.id == 'revision' for t in n.targets)]
-    parsed = ast.parse(source)
-    assert revisions == [REQUIRED_REVISION] and any(isinstance(n, ast.Constant)
-        and n.value == REQUIRED_REVISION for n in ast.walk(parsed))
+    from tests.test_runtime_readiness_gate import _alembic_revision_graph, _revision_name_literal
+
+    revisions, parents = _alembic_revision_graph(BACKEND)
+    assert parents <= revisions, 'R2_UNKNOWN_MIGRATION_PARENT'
+    heads = revisions - parents
+    assert len(heads) == 1, 'R2_EXPECTED_ONE_MIGRATION_HEAD'
+    head, = heads
+    assert REQUIRED_REVISION == head, 'R2_READINESS_HEAD_MISMATCH'
+
+    # Resolve the actual awaited guard argument in the session block. A
+    # matching literal elsewhere (including dead code) is not evidence.
+    path = BACKEND / 'scripts/bootstrap_tenant_schema.py'
+    tree = ast.parse(path.read_bytes())
+    bootstrap, = [n for n in tree.body if isinstance(n, ast.AsyncFunctionDef)
+                  and n.name == 'bootstrap']
+    call, = [n for n in ast.walk(bootstrap) if isinstance(n, ast.Call)
+             and isinstance(n.func, ast.Name) and n.func.id == '_require_alembic_revision']
+    session, = [block for block in bootstrap.body if isinstance(block, ast.AsyncWith)
+                and any(isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Await)
+                        and stmt.value.value is call for stmt in block.body)]
+    assert len(call.args) == 2 and not call.keywords, 'R2_UNKNOWN_BOOTSTRAP_GUARD_SIGNATURE'
+    arg = call.args[1]
+    required = (_revision_name_literal(session, arg.id, call, path, BACKEND)
+                if isinstance(arg, ast.Name) else ast.literal_eval(arg))
+    assert required == head, 'R2_BOOTSTRAP_HEAD_MISMATCH'
 
 
 @pytest.mark.parametrize('state', ['active', 'provisioning', 'invalid', 'bootstrap_only'])

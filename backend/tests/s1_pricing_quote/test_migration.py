@@ -4,6 +4,7 @@ import importlib.util
 import os
 from pathlib import Path
 import subprocess
+import sys
 import types
 import uuid
 
@@ -40,12 +41,43 @@ def upgrade(url, revision):
     _run_in_fresh_loop(job)
 
 
-def predecessor_bootstrap():
-    raw = subprocess.check_output(['git', 'show', _frozen_base() + ':backend/scripts/bootstrap_tenant_schema.py'], cwd=BACKEND)
-    module = types.ModuleType('s1_original_039_bootstrap')
-    module.__file__ = str(BACKEND / 'scripts/bootstrap_tenant_schema.py')
+def _historical_module(commit, path):
+    raw = subprocess.check_output(
+        ['git', '--no-replace-objects', 'show', f'{commit}:backend/{path}'], cwd=BACKEND)
+    module = types.ModuleType(f'frozen_{Path(path).stem}')
+    module.__file__ = str(BACKEND / path)
     exec(compile(raw, module.__file__, 'exec'), module.__dict__)
-    return module.bootstrap
+    return module
+
+
+def predecessor_bootstrap():
+    # The image-migration suite supplies its own, different predecessor.
+    return _historical_module(_frozen_base(), 'scripts/bootstrap_tenant_schema.py').bootstrap
+
+
+def s1_bootstrap(revision):
+    """Pin the bootstrap and its deferred RBAC imports to the same Git commit."""
+    ref = {
+        '039': '28b65b7164a05e7548e8c594acd8da246076b920^{commit}',
+        '040': '6a3e21a883558517c2d50cca76bb4c2d85289d85^{commit}',
+    }[revision]
+    commit = subprocess.check_output(
+        ['git', '--no-replace-objects', 'rev-parse', '--verify', ref], cwd=BACKEND, text=True
+    ).strip()
+    assert commit == ref.removesuffix('^{commit}'), 'S1_HISTORICAL_COMMIT_MISMATCH'
+    if revision == '039':
+        assert _frozen_base() == commit, 'S1_WRONG_PREDECESSOR'
+    bootstrap = _historical_module(commit, 'scripts/bootstrap_tenant_schema.py').bootstrap
+    registry = _historical_module(commit, 'core/permission_registry.py')
+
+    async def run(schema, database_url):
+        # Both frozen scripts import the registry inside their RBAC reconciliation.
+        # Restore the current registry even on the expected populated-schema refusal.
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setitem(sys.modules, 'core.permission_registry', registry)
+            await bootstrap(schema, database_url)
+
+    return run
 
 
 def register(engine):
@@ -132,7 +164,7 @@ def test_nonempty_upgrade_conserves_history_and_matches_fresh_bootstrap():
             upgrade(url, '039_order_credit_holds')
             _grant_product_minimum(engine)
             schema, wid, rid = register(engine)
-            _run_in_fresh_loop(asyncio.run, predecessor_bootstrap()(schema, url.app_url))
+            _run_in_fresh_loop(asyncio.run, s1_bootstrap('039')(schema, url.app_url))
             seed(engine, schema, wid, rid)
             before = facts(engine, schema)
             upgrade(url, '040_s1_pricing_quote_contract')
@@ -142,8 +174,7 @@ def test_nonempty_upgrade_conserves_history_and_matches_fresh_bootstrap():
                 assert db.execute(text(f'SELECT base_price,currency_snapshot FROM "{schema}".skus '
                     f'CROSS JOIN "{schema}".orders')).one() == (None, None), 'S1_NO_HISTORICAL_PRICE_OR_CURRENCY_INFERENCE'
             fresh, _, _ = register(engine)
-            from scripts.bootstrap_tenant_schema import bootstrap
-            _run_in_fresh_loop(asyncio.run, bootstrap(fresh, url.app_url))
+            _run_in_fresh_loop(asyncio.run, s1_bootstrap('040')(fresh, url.app_url))
             assert catalog(engine, schema) == catalog(engine, fresh), 'S1_FULL_CATALOG_PARITY'
         finally:
             engine.dispose()
@@ -158,7 +189,7 @@ def test_mid_upgrade_rolls_back_all_tenants_and_identity():
             _grant_product_minimum(engine)
             schemas = [register(engine)[0] for _ in range(2)]
             for schema in schemas:
-                _run_in_fresh_loop(asyncio.run, predecessor_bootstrap()(schema, url.app_url))
+                _run_in_fresh_loop(asyncio.run, s1_bootstrap('039')(schema, url.app_url))
             spec = importlib.util.spec_from_file_location('s1_040_fault', BACKEND / 'alembic/versions/040_s1_pricing_quote_contract.py')
             module = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(module)

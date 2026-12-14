@@ -21,7 +21,7 @@ from services.order_creation_service import submit_draft
 from services.pricing_quote_service import build_quote, sign_quote
 from tests.s1_pricing_quote.test_http import headers, preview, facts
 from tests.s1_pricing_quote.test_migration import (
-    upgrade, register, predecessor_bootstrap, catalog,
+    upgrade, register, s1_bootstrap, catalog,
 )
 from tests.async_test_utils import temporary_database_url
 from tests.order_state_r2.test_migration_c3 import (
@@ -213,7 +213,7 @@ def test_registry_lifecycle_039_to_040_diagnostic(state):
             upgrade(url, '039_order_credit_holds')
             _grant_product_minimum(engine)
             schema, _, _ = register(engine)
-            _run_in_fresh_loop(asyncio.run, predecessor_bootstrap()(schema, url.app_url))
+            _run_in_fresh_loop(asyncio.run, s1_bootstrap('039')(schema, url.app_url))
             with engine.begin() as db:
                 if state == 'provisioning':
                     db.execute(text("UPDATE public.tenant_registrations SET status='provisioning', "
@@ -230,6 +230,7 @@ def test_registry_lifecycle_039_to_040_diagnostic(state):
                 assert catalog(engine, schema) == before, 'R2_C04_INVALID_ZERO_DDL'
             else:
                 upgrade(url, '040_s1_pricing_quote_contract')
+                bootstrap = s1_bootstrap('040')
                 if state == 'bootstrap_only':
                     # This legacy empty schema is not a registered pricing tenant.
                     assert catalog(engine, schema) == before
@@ -239,7 +240,6 @@ def test_registry_lifecycle_039_to_040_diagnostic(state):
                             "VALUES ('Legacy') RETURNING id")).scalar_one()
                         db.execute(text(f'INSERT INTO "{schema}".skus(sku_code,name,unit,package_quantity,catalog_product_id) '
                                         "VALUES ('LEGACY','Legacy','Box',1,:pid)"), {'pid': pid})
-                    from scripts.bootstrap_tenant_schema import bootstrap
                     with pytest.raises(RuntimeError, match='S1_POPULATED_SCHEMA_REQUIRES_MIGRATION'):
                         _run_in_fresh_loop(asyncio.run, bootstrap(schema, url.app_url))
                     assert catalog(engine, schema) == before, 'R2_C04_UNSUPPORTED_ZERO_PARTIAL_DDL'
@@ -249,7 +249,6 @@ def test_registry_lifecycle_039_to_040_diagnostic(state):
                             'R2_C04_REJECTED_BOOTSTRAP_RELEASES_CONNECTIONS'
                     print('R2_C04_UNSUPPORTED_LEGACY_BLOCKED_WITHOUT_INFERENCE')
                 else:
-                    from scripts.bootstrap_tenant_schema import bootstrap
                     _run_in_fresh_loop(asyncio.run, bootstrap(schema, url.app_url))
                     assert catalog(engine, schema) != before
                     if state == 'provisioning':
@@ -261,7 +260,8 @@ def test_registry_lifecycle_039_to_040_diagnostic(state):
                                 async with async_sessionmaker(e, expire_on_commit=False)() as db:
                                     mark_session_as_system(db, reason='R2 lifecycle diagnostic')
                                     reg = (await db.execute(text('SELECT id FROM public.tenant_registrations'))).scalar_one()
-                                    service = TenantProvisioningService(db, database_url=url.app_url)
+                                    service = TenantProvisioningService(
+                                        db, database_url=url.app_url, bootstrap_func=bootstrap)
                                     outcome = await service.provision_wholesaler_and_schema(reg)
                                     assert outcome.action == 'reconciled', 'R2_C04_REAL_PROVISIONER_CONTINUATION'
                                     await db.commit()

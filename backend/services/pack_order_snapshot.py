@@ -2,7 +2,7 @@
 
 A trusted caller supplies the authenticated identity, never prices or evidence.
 Prepare in the order transaction before inventory locks. The caller retains
-responsibility for stock, replacement checks and the outer commit.
+responsibility for stock, cancelling the locked draft and the outer commit.
 """
 from dataclasses import dataclass
 from decimal import Decimal
@@ -31,7 +31,7 @@ class Buyer:
     actor: UUID
     operation: str
 
-    async def authorize(self, db, *, reading=False):
+    async def authorize(self, db, *, reading=False, replacing=False):
         schema = 't_' + self.wholesaler.hex
         if (str(db.info.get('tenant_id')) != str(self.wholesaler)
                 or db.info.get('tenant_schema') != schema
@@ -45,6 +45,8 @@ class Buyer:
             'client-create': {'client:orders:create'},
             'client-reorder': {'client:orders:create', 'client:orders:read'},
         }.get(self.operation)
+        if replacing and self.operation == 'merchant-create':
+            required.add('orders:update')
         if reading and required:
             required = {'orders:read'} if self.operation == 'merchant-create' else {'client:orders:read'}
         if not required or not required.issubset(access['permissions']):
@@ -107,10 +109,49 @@ async def _resolve(db, buyer, cart, source, audit, *, lock):
     return quote
 
 
-async def preview(db, buyer: Buyer, cart: Cart):
-    source = await buyer.authorize(db)
+async def _draft(db, buyer, target, *, lock):
+    """Scope first. On submission take the existing parent lock before catalog locks.
+
+    Use a fresh statement after any wait to see committed effects and child
+    rows. Hash both content and tuple versions (including edits reverted during
+    the offer). This witness is never recomputed for a committed receipt.
+    """
+    if buyer.operation == reorder.OPERATION:
+        refuse('REORDER_CONTEXT_REQUIRED', 'A reorder cannot replace a draft')
+    if not isinstance(target, UUID):
+        refuse('QUOTE_CONTEXT_CHANGED', 'A draft identifier is required')
+    stmt = select(Order.id).where(Order.id == target, Order.wholesaler_id == buyer.wholesaler,
+                                  Order.retailer_id == buyer.retailer, Order.is_deleted.is_(False))
+    if await db.scalar(stmt.with_for_update() if lock else stmt) is None:
+        refuse('ORDER_NOT_FOUND', 'Order not found', status=404)
+    row = (await db.execute(text("""
+        SELECT o.status, o.created_by, o.creation_operation,
+               EXISTS (SELECT 1 FROM payments WHERE order_id=o.id)
+            OR EXISTS (SELECT 1 FROM order_credit_holds WHERE order_id=o.id)
+            OR EXISTS (SELECT 1 FROM inventory_reservations WHERE order_id=o.id)
+            OR EXISTS (SELECT 1 FROM ledger_entries WHERE reference_type='order' AND reference_id=o.id)
+            OR EXISTS (SELECT 1 FROM orders WHERE replaces_order_id=o.id) AS has_effect,
+            jsonb_build_array(o.xmin::text, to_jsonb(o),
+                (SELECT jsonb_agg(jsonb_build_array(i.xmin::text, to_jsonb(i)) ORDER BY i.id)
+                 FROM order_items i WHERE i.order_id=o.id))::text AS witness
+        FROM orders o WHERE o.id=:target AND o.wholesaler_id=:wid AND o.retailer_id=:rid
+          AND NOT o.is_deleted
+    """), dict(target=target, wid=buyer.wholesaler, rid=buyer.retailer))).one_or_none()
+    if row is None or row.status != 'draft' or row.has_effect:
+        refuse('DRAFT_REPLACEMENT_NOT_ALLOWED', 'Only a zero-effect draft can be replaced')
+    if buyer.operation == 'client-create' and (
+            row.created_by != buyer.actor or row.creation_operation != 'client-create'):
+        refuse('DRAFT_REPLACEMENT_NOT_ALLOWED', 'Only your own client draft can be replaced', status=403)
+    return dict(id=str(target), revision=sha256(row.witness.encode()).hexdigest())
+
+
+async def preview(db, buyer: Buyer, cart: Cart, *, replaces: UUID | None = None):
+    source = await buyer.authorize(db, replacing=replaces is not None)
+    target = await _draft(db, buyer, replaces, lock=False) if replaces is not None else None
     audit = await cart.audit(db, buyer, lock=False)
     resolved = await _resolve(db, buyer, cart, source, audit, lock=False)
+    if target is not None:
+        resolved['replacement'] = target
     return resolved, wire.issue(resolved)
 
 
@@ -125,7 +166,7 @@ def _fingerprint(seen, resolved, *, notes, replaces, key):
 
 
 def _check_offer(seen, current):
-    if seen['purpose'] == wire.PURPOSE:
+    if seen['purpose'] in (wire.PURPOSE, wire.REPLACEMENT):
         if not wire.matches(seen, current):
             refuse('PRICE_PREVIEW_STALE', 'Review the new packaging terms')
     else:
@@ -191,8 +232,10 @@ async def _receipt(db, row, buyer, source):
                 or _fingerprint(seen, quote, notes=row.notes, replaces=row.replaces_order_id,
                                 key=row.creation_key_digest) != row.creation_fingerprint):
             raise ValueError()
-        if seen['purpose'] == wire.PURPOSE:
+        if seen['purpose'] in (wire.PURPOSE, wire.REPLACEMENT):
             if not wire.matches(seen, quote):
+                raise ValueError()
+            if seen['purpose'] == wire.REPLACEMENT and seen['replacement']['id'] != str(row.replaces_order_id):
                 raise ValueError()
         elif (seen['purpose'] != s1.PURPOSE or s1.context(seen) != s1.context(quote)
               or s1.economic_lines(seen) != s1.economic_lines(quote)
@@ -226,7 +269,7 @@ async def prepare(db, buyer: Buyer, cart: Cart, *, token: str, request_key: str,
     This is the first lock boundary of a future submit, not a hook to run
     from inside an already stock-locked transaction.
     """
-    source = await buyer.authorize(db)
+    source = await buyer.authorize(db, replacing=replaces is not None)
     incoming = wire.read_for_lookup(token)
     expected = buyer.context(source)
     if not wire.in_scope(incoming, expected):
@@ -248,7 +291,7 @@ async def prepare(db, buyer: Buyer, cart: Cart, *, token: str, request_key: str,
                 or cart.selected() != [(x['sku_id'], x['quantity']) for x in saved['lines']]
                 or incoming['purpose'] != row.quote_seen['purpose']):
             refuse('ORDER_CREATE_IDEMPOTENCY_CONFLICT', 'This key committed a different intent')
-        if incoming['purpose'] == wire.PURPOSE:
+        if incoming['purpose'] in (wire.PURPOSE, wire.REPLACEMENT):
             if not wire.matches(incoming, saved):
                 refuse('ORDER_CREATE_IDEMPOTENCY_CONFLICT', 'The original packaging terms differ')
         else:
@@ -257,7 +300,21 @@ async def prepare(db, buyer: Buyer, cart: Cart, *, token: str, request_key: str,
         return receipt
 
     wire.require_live(incoming)
+    # S1/P2 can still identify historical replacements above. Neither was
+    # signed for a target, so neither can authorize a new replacement.
+    fresh = None
+    if incoming['purpose'] == wire.REPLACEMENT:
+        target = incoming['replacement']
+        if target['id'] != str(replaces):
+            refuse('QUOTE_CONTEXT_CHANGED', 'Request a quote for this exact draft')
+        fresh = await _draft(db, buyer, replaces, lock=True)
+        if fresh != target:
+            refuse('DRAFT_REPLACEMENT_STALE', 'The draft changed. Review it again')
+    elif replaces is not None:
+        refuse('QUOTE_CONTEXT_CHANGED', 'A replacement requires a draft-specific quote')
     current = await _resolve(db, buyer, cart, source, audit, lock=True)
+    if fresh is not None:
+        current['replacement'] = fresh
     _check_offer(incoming, current)
     if incoming['purpose'] == s1.PURPOSE:
         current = wire.plain_payload(current)

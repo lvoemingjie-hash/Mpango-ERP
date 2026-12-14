@@ -262,6 +262,9 @@ async def prepare(db, buyer: Buyer, cart: Cart, *, token: str, request_key: str,
     if incoming['purpose'] == s1.PURPOSE:
         current = wire.plain_payload(current)
     fingerprint = _fingerprint(incoming, current, notes=notes, replaces=replaces, key=key)
+    # Acceptance is the last synchronous check before handing the snapshot
+    # to the writer, not entry into the possibly blocking catalog lookup.
+    wire.require_live(incoming)
     return NewSnapshot(dict(quote_seen=incoming, quote_resolved=current,
                             country_snapshot=source.country, currency_snapshot=source.currency,
                             registration_snapshot_id=UUID(source.registration_id),

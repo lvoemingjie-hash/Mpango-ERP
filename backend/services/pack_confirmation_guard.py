@@ -6,6 +6,8 @@ continuation is valid only while this transaction still holds the locks.
 from uuid import UUID
 
 from sqlalchemy import select, text
+from sqlalchemy.orm import raiseload
+from sqlalchemy.orm.attributes import set_committed_value
 
 from core.domain.pack_pricing import PriceRefused
 from models.order import Order, OrderItem, OrderStatus
@@ -36,10 +38,12 @@ async def _authorize(db, wholesaler, actor, *, first):
 
 
 async def _lock_draft(db, wholesaler, retailer, order_id):
-    header = (await db.execute(select(
-        Order.created_by, Order.creation_operation, Order.status
-    ).where(Order.id == order_id, Order.wholesaler_id == wholesaler,
-            Order.retailer_id == retailer, Order.is_deleted.is_(False)).with_for_update())).one_or_none()
+    header = await db.scalar(
+        select(Order).options(raiseload(Order.items))
+        .where(Order.id == order_id, Order.wholesaler_id == wholesaler,
+               Order.retailer_id == retailer, Order.is_deleted.is_(False))
+        .execution_options(populate_existing=True).with_for_update()
+    )
     if header is None:
         s1.refuse('ORDER_NOT_FOUND', 'Order not found for this customer', status=404)
     if header.status != OrderStatus.DRAFT:
@@ -57,7 +61,7 @@ async def _lock_draft(db, wholesaler, retailer, order_id):
     row = await snapshots._lookup(db, origin, Order.id == order_id)
     if row is None or not row.quote_seen or not row.quote_resolved:
         s1.refuse('DRAFT_REQUOTE_REQUIRED', 'Missing committed quote evidence')
-    return origin, row
+    return origin, row, header
 
 
 async def _terms(db, origin, row, source):
@@ -98,17 +102,25 @@ async def check_draft_terms(db, *, wholesaler: UUID, actor: UUID, retailer: UUID
     Enter before order/catalog locks. No TTL on accepted evidence. Neither
     physical capacity nor credit nor a negotiated price is decided here.
     """
+    await _checked_draft(db, wholesaler=wholesaler, actor=actor, retailer=retailer, order_id=order_id)
+
+
+async def _checked_draft(db, *, wholesaler, actor, retailer, order_id):
+    """Internal handoff of the exact refreshed objects, never a separate approval."""
     if not db.in_transaction() or db.new or db.dirty or db.deleted:
         raise ValueError('A clean outer transaction is required')
     if not all(isinstance(i, UUID) for i in (wholesaler, actor, retailer, order_id)):
         s1.refuse('QUOTE_CONTEXT_CHANGED', 'Verified identities required', status=403)
     with db.no_autoflush:
         await _authorize(db, wholesaler, actor, first=True)
-        origin, row = await _lock_draft(db, wholesaler, retailer, order_id)
+        origin, row, order = await _lock_draft(db, wholesaler, retailer, order_id)
         await assert_binding(db, wholesaler, retailer)
-        items = (await db.execute(select(
-            OrderItem.sellable_unit_id, OrderItem.sku_code, OrderItem.quantity
-        ).where(OrderItem.order_id == row.id))).all()
+        items = (await db.scalars(select(OrderItem).where(OrderItem.order_id == row.id)
+                                  .order_by(OrderItem.id).with_for_update()
+                                  .execution_options(populate_existing=True))).all()
+        # Populate the relationship only from these locked rows. Assignment via
+        # the relationship setter would schedule writes under delete-orphan.
+        set_committed_value(order, 'items', items)
         codes = {i.sellable_unit_id: i.sku_code for i in items}
         if not 1 <= len(items) <= 100 or None in codes or len(codes) != len(items):
             s1.refuse('ORDER_SNAPSHOT_INVALID', 'Missing or repeated draft units')
@@ -116,7 +128,7 @@ async def check_draft_terms(db, *, wholesaler: UUID, actor: UUID, retailer: UUID
         # Acquire the full group before stock. lock_stocks re-enters that same
         # catalog set before locking I; no prepare or extra SKU locks after I.
         locks = await CatalogLocks.acquire(db, codes)
-        await InventoryService().lock_stocks(db, codes, require_active=True)
+        stocks = await InventoryService().lock_stocks(db, codes, require_active=True)
         await _authorize(db, wholesaler, actor, first=False)
         await assert_binding(db, wholesaler, retailer)
         source = await s1.resolve_currency(db, wholesaler)
@@ -133,3 +145,4 @@ async def check_draft_terms(db, *, wholesaler: UUID, actor: UUID, retailer: UUID
             if exc.code != 'PRICE_PREVIEW_STALE':
                 s1.refuse(exc.code, 'Unable to verify the packaging evidence')
             s1.refuse('DRAFT_REQUOTE_REQUIRED', 'Review the changed terms and obtain fresh consent')
+        return order, stocks

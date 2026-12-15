@@ -47,7 +47,7 @@ from decimal import Decimal
 from typing import Optional
 
 from fastapi import HTTPException, status
-from sqlalchemy import select, text
+from sqlalchemy import event, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.domain.order_state import (
@@ -120,6 +120,24 @@ def _conflict(code: str, message: str) -> HTTPException:
     )
 
 
+@dataclass(frozen=True)
+class _DraftScope:
+    wholesaler: uuid.UUID
+    retailer: uuid.UUID
+    actor: uuid.UUID
+
+
+def _publish_confirmations(session):
+    if not session.in_nested_transaction():
+        for result, intents in session.info.pop('pending_pack_confirmations', ()):
+            result.notification_intents.extend(intents)
+
+
+def _discard_confirmations(session, transaction):
+    if transaction.parent is None:
+        session.info.pop('pending_pack_confirmations', None)
+
+
 class OrderCommandService:
     """Single production writer of ``orders.status``.
 
@@ -136,49 +154,91 @@ class OrderCommandService:
     # Commands
     # ------------------------------------------------------------------
 
+    async def confirm_saved_draft(
+        self, order_id: uuid.UUID, *, wholesaler: uuid.UUID, retailer: uuid.UUID, actor: uuid.UUID,
+    ) -> OrderCommandResult:
+        """Internal only. The authenticated caller owns a clean outer transaction.
+
+        No notification is consumable until the actual outer commit. Exceptions
+        must propagate to the caller. The savepoint also prevents a caller that
+        catches a late refusal from committing just the reservations/status.
+        """
+        db = self.db
+        if (not db.in_transaction() or db.in_nested_transaction()
+                or db.new or db.dirty or db.deleted):
+            raise ValueError("A clean outer confirmation transaction is required")
+        session = db.sync_session
+        if not event.contains(session, "after_commit", _publish_confirmations):
+            event.listen(session, "after_commit", _publish_confirmations)
+            event.listen(session, "after_transaction_end", _discard_confirmations)
+
+        async with db.begin_nested():
+            result = await self.confirm_order(
+                order_id, updated_by=str(actor), _scope=_DraftScope(wholesaler, retailer, actor),
+            )
+        intents, result.notification_intents = result.notification_intents, []
+        session.info.setdefault("pending_pack_confirmations", []).append((result, intents))
+        return result
+
     async def confirm_order(
         self,
         order_id: uuid.UUID,
         *,
         updated_by: Optional[str] = None,
+        _scope: _DraftScope | None = None,
     ) -> OrderCommandResult:
         """Confirm a DRAFT order: reserve inventory, reserve credit, CONFIRMED.
 
         No ledger entries of any kind are posted (frozen business decision).
         """
-        order = await self._load_locked(order_id)
+        if _scope is None:
+            order = await self._load_locked(order_id)
 
-        # R2-R1 C7: a runtime hold MUST carry a valid actor; created_by IS
-        # NULL is reserved for the 039 synthetic backfill rows. Refused
-        # BEFORE any state, hold, or binding write.
-        actor = _uuid_or_none(updated_by)
-        if actor is None:
-            raise _conflict(
-                "CONFIRM_ACTOR_REQUIRED",
-                "Confirming an order requires an acting user "
-                "(updated_by); synthetic no-actor holds are reserved for "
-                "the 039 migration backfill",
-            )
-
-        self._validate_transition(order, OrderState.CONFIRMED)
-        self._validate_item_identities(order)
-
-        from services.order_negotiation_service import lock_confirmation_proposal
-        await lock_confirmation_proposal(self.db, order)
-
-        items = sorted(order.items, key=lambda i: str(i.sellable_unit_id))
-        for item in items:
-            if item.sellable_unit_id is None:
+            # R2-R1 C7: a runtime hold MUST carry a valid actor; created_by IS
+            # NULL is reserved for the 039 synthetic backfill rows. Refused
+            # BEFORE any state, hold, or binding write.
+            actor = _uuid_or_none(updated_by)
+            if actor is None:
                 raise _conflict(
-                    "ORDER_ITEM_SELLABLE_ID_REQUIRED",
-                    f"Order item '{item.id}' requires explicit legacy mapping",
+                    "CONFIRM_ACTOR_REQUIRED",
+                    "Confirming an order requires an acting user "
+                    "(updated_by); synthetic no-actor holds are reserved for "
+                    "the 039 migration backfill",
                 )
-        stocks = await self._prelock_stocks(items, require_active=True)
 
-        # Quote refresh reuses the SKU and product locks already held.
-        # Stock eligibility and quote consent both precede economic writes.
-        from services.order_creation_service import validate_draft_for_confirmation
-        await validate_draft_for_confirmation(self.db, order)
+            self._validate_transition(order, OrderState.CONFIRMED)
+            self._validate_item_identities(order)
+
+            from services.order_negotiation_service import lock_confirmation_proposal
+            await lock_confirmation_proposal(self.db, order)
+
+            items = sorted(order.items, key=lambda i: str(i.sellable_unit_id))
+            for item in items:
+                if item.sellable_unit_id is None:
+                    raise _conflict(
+                        "ORDER_ITEM_SELLABLE_ID_REQUIRED",
+                        f"Order item '{item.id}' requires explicit legacy mapping",
+                    )
+            stocks = await self._prelock_stocks(items, require_active=True)
+
+            # Quote refresh reuses the SKU and product locks already held.
+            # Stock eligibility and quote consent both precede economic writes.
+            from services.order_creation_service import validate_draft_for_confirmation
+            await validate_draft_for_confirmation(self.db, order)
+        else:
+            # Only confirm_saved_draft supplies this identity. It contains no
+            # permission flags, quote decision, stock objects or lock claims.
+            from services.pack_confirmation_guard import _checked_draft
+
+            actor = _scope.actor
+            if not self.db.in_nested_transaction() or updated_by != str(actor):
+                raise ValueError("Expected the internal confirmation transaction")
+            order, stocks = await _checked_draft(
+                self.db, wholesaler=_scope.wholesaler, retailer=_scope.retailer,
+                actor=actor, order_id=order_id,
+            )
+            self._validate_transition(order, OrderState.CONFIRMED)
+            self._validate_item_identities(order)
 
         reservations = await self._reserve_inventory(order, stocks)
 

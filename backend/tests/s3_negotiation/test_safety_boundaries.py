@@ -57,15 +57,19 @@ async def test_foreign_retailer_within_same_tenant_is_denied(r1_client, world):
     proposal = (await offer(r1_client, world, source)).json()['data']
     uid, rid = uuid4(), uuid4()
     async with world['session']() as db:
-        await db.execute(text("INSERT INTO users (id,email,password_hash,is_active) VALUES (:id,:email,:hash,true)"),
-                         {'id': uid, 'email': uid.hex+'@example.com', 'hash': hash_password(secrets.token_urlsafe(32))})
+        epoch = await db.scalar(
+            text("INSERT INTO users (id,email,password_hash,is_active) VALUES (:id,:email,:hash,true) "
+                 "RETURNING credential_epoch"),
+            {'id': uid, 'email': uid.hex+'@example.com', 'hash': hash_password(secrets.token_urlsafe(32))},
+        )
         await db.execute(text("INSERT INTO user_roles(user_id,role_id) SELECT :id,id FROM roles WHERE name='retailer_operator'"), {'id': uid})
         await db.execute(text("INSERT INTO public.retailers(id,phone,name) VALUES (:id,:phone,'Other customer')"),
                          {'id': rid, 'phone': '+256'+str(rid.int)[:12]})
         await db.execute(text("INSERT INTO public.wholesaler_retailer_bindings(wholesaler_id,retailer_id,tenant_user_id,status,outstanding_balance) VALUES(:wid,:rid,:uid,'active',0)"),
                          {'wid': UUID(world['wid']), 'rid': rid, 'uid': uid})
         await db.commit()
-    token = create_contextual_token(str(uid), ['retailer_operator'], world['wid'], world['schema'])
+    token = create_contextual_token(str(uid), ['retailer_operator'], world['wid'], world['schema'],
+                                    credential_epoch=epoch)
     before = await economics(world)
     refused = await r1_client.post(f"/api/v1/client/orders/{source['id']}/negotiations/{proposal['id']}/accept",
         json={'version': proposal['version'], 'digest': proposal['digest']},

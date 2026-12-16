@@ -392,6 +392,54 @@ async def list_proposals(db, *, order_id, wholesaler_id, retailer_id=None):
     return [proposal_view(proposal, now=now) for proposal in proposals]
 
 
+async def _authorize_legacy_confirmation(db, wholesaler, actor, *, first):
+    from db.tenant_filter import get_current_tenant_id
+    from services.staff_management_service import current_staff_access
+
+    # HTTP supplies a request context, internal callers use the scoped session.
+    schema = 't_' + wholesaler.hex
+    tenant = db.info.get('tenant_id') or get_current_tenant_id()
+    if (str(tenant) != str(wholesaler) or db.info.get('tenant_schema') != schema
+            or await db.scalar(text('SELECT current_schema()')) != schema):
+        refuse('NEGOTIATION_CONTEXT_CHANGED', 'Wrong tenant session', status=403)
+    if first and await db.scalar(text('SHOW transaction_isolation')) != 'read committed':
+        refuse('QUOTE_AUTH_SNAPSHOT_INVALID', 'A current view of authorization is required')
+    access = await current_staff_access(db, wholesaler, schema, actor, lock=first)
+    if 'orders:confirm' not in access['permissions']:
+        refuse('PERMISSION_DENIED', 'Current confirmation permission required', status=403)
+
+
+async def protect_confirmation_actor(db, order_id, actor):
+    """Discover scope without a row lock. Reconcile it with the locked order below."""
+    with db.no_autoflush:
+        merchant = await db.scalar(select(Order.wholesaler_id).where(
+            Order.id == order_id, Order.creation_operation == OPERATION, Order.is_deleted.is_(False)))
+        if merchant is not None:
+            if db.in_nested_transaction() or db.new or db.dirty or db.deleted:
+                raise ValueError('Expected a clean outer negotiation transaction')
+            await _authorize_legacy_confirmation(db, merchant, actor, first=True)
+        return merchant
+
+
+async def decide_legacy_confirmation(db, order, proposal, actor):
+    """Last business lock, after all catalog and stock locks. No new locks below it."""
+    binding = (await db.execute(text("""
+        SELECT b.id, b.tenant_user_id FROM public.wholesaler_retailer_bindings b
+        WHERE b.wholesaler_id=:w AND b.retailer_id=:r
+          AND b.is_deleted IS FALSE AND b.status='active'
+        FOR NO KEY UPDATE OF b
+    """), dict(w=order.wholesaler_id, r=order.retailer_id))).one_or_none()
+    if binding is None:
+        refuse('BINDING_NOT_FOUND', 'The retailer binding is missing or inactive')
+    if binding.tenant_user_id != proposal.decided_by:
+        refuse('NEGOTIATION_CONTEXT_CHANGED', 'Customer mapping changed', status=403)
+    await _authorize_legacy_confirmation(db, order.wholesaler_id, actor, first=False)
+    # Proposal, order and items are already locked. Never reprice the agreement.
+    _verify_proposal(proposal)
+    await _verify_accepted(db, proposal)
+    await require_unexpired(db, proposal)
+
+
 async def lock_confirmation_proposal(db, order):
     proposal = (await db.execute(select(Proposal).where(Proposal.accepted_order_id == order.id)
         .with_for_update().execution_options(populate_existing=True))).scalar_one_or_none()

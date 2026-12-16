@@ -44,6 +44,7 @@ from __future__ import annotations
 import uuid
 from dataclasses import dataclass, field
 from decimal import Decimal
+from functools import wraps
 from typing import Optional
 
 from fastapi import HTTPException, status
@@ -138,6 +139,45 @@ def _discard_confirmations(session, transaction):
         session.info.pop('pending_pack_confirmations', None)
 
 
+@dataclass(frozen=True)
+class _AgreementScope:
+    wholesaler: uuid.UUID
+
+
+def _protect_legacy_agreement(command):
+    """Give just legacy S3 a savepoint, leaving the single confirmation writer intact."""
+    @wraps(command)
+    async def guarded(self, order_id, *, updated_by=None, _scope=None):
+        from services.order_negotiation_service import protect_confirmation_actor
+
+        if _scope is not None:
+            if not isinstance(_scope, _DraftScope):
+                raise ValueError("Unexpected confirmation scope")
+            return await command(self, order_id, updated_by=updated_by, _scope=_scope)
+
+        actor = _uuid_or_none(updated_by)
+        merchant = await protect_confirmation_actor(self.db, order_id, actor) if actor else None
+        if merchant is None:
+            return await command(self, order_id, updated_by=updated_by)
+
+        # Permission protection precedes the order lock. Only this wrapper can
+        # supply the discovered S3 identity. Recheck it against the locked row.
+        async with self.db.begin_nested():
+            result = await command(self, order_id, updated_by=updated_by,
+                                   _scope=_AgreementScope(merchant))
+
+        # HTTP retains the list itself until the outer transaction ends.
+        session = self.db.sync_session
+        if not event.contains(session, "after_commit", _publish_confirmations):
+            event.listen(session, "after_commit", _publish_confirmations)
+            event.listen(session, "after_transaction_end", _discard_confirmations)
+        intents, result.notification_intents = result.notification_intents, []
+        session.info.setdefault("pending_pack_confirmations", []).append((result, intents))
+        return result
+
+    return guarded
+
+
 class OrderCommandService:
     """Single production writer of ``orders.status``.
 
@@ -180,23 +220,22 @@ class OrderCommandService:
         session.info.setdefault("pending_pack_confirmations", []).append((result, intents))
         return result
 
+    @_protect_legacy_agreement
     async def confirm_order(
         self,
         order_id: uuid.UUID,
         *,
         updated_by: Optional[str] = None,
-        _scope: _DraftScope | None = None,
+        _scope: _DraftScope | _AgreementScope | None = None,
     ) -> OrderCommandResult:
         """Confirm a DRAFT order: reserve inventory, reserve credit, CONFIRMED.
 
         No ledger entries of any kind are posted (frozen business decision).
         """
-        if _scope is None:
-            order = await self._load_locked(order_id)
+        if not isinstance(_scope, _DraftScope):
+            from services import order_negotiation_service as negotiation
 
-            # R2-R1 C7: a runtime hold MUST carry a valid actor; created_by IS
-            # NULL is reserved for the 039 synthetic backfill rows. Refused
-            # BEFORE any state, hold, or binding write.
+            order = await self._load_locked(order_id)
             actor = _uuid_or_none(updated_by)
             if actor is None:
                 raise _conflict(
@@ -209,8 +248,12 @@ class OrderCommandService:
             self._validate_transition(order, OrderState.CONFIRMED)
             self._validate_item_identities(order)
 
-            from services.order_negotiation_service import lock_confirmation_proposal
-            await lock_confirmation_proposal(self.db, order)
+            proposal = await negotiation.lock_confirmation_proposal(self.db, order)
+            merchant = _scope.wholesaler if _scope else None
+            if merchant != (order.wholesaler_id if proposal is not None else None):
+                raise _conflict("NEGOTIATION_CONTEXT_CHANGED", "Review the changed order")
+            if proposal is not None:
+                await negotiation._lock_items(self.db, order)
 
             items = sorted(order.items, key=lambda i: str(i.sellable_unit_id))
             for item in items:
@@ -225,6 +268,8 @@ class OrderCommandService:
             # Stock eligibility and quote consent both precede economic writes.
             from services.order_creation_service import validate_draft_for_confirmation
             await validate_draft_for_confirmation(self.db, order)
+            if proposal is not None:
+                await negotiation.decide_legacy_confirmation(self.db, order, proposal, actor)
         else:
             # Only confirm_saved_draft supplies this identity. It contains no
             # permission flags, quote decision, stock objects or lock claims.

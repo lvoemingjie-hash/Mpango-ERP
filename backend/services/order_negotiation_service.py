@@ -14,10 +14,12 @@ from decimal import Decimal
 from uuid import UUID, uuid4
 
 from sqlalchemy import func, select, text
+from sqlalchemy.orm.attributes import set_committed_value
 
 from crud.order import create_order
-from models.order import Order, OrderStatus
+from models.order import Order, OrderItem, OrderStatus
 from models.order_negotiation import OrderNegotiationProposal as Proposal
+from services import s3_pack_basis as pack
 from services.order_creation_service import assert_binding, creation_key_digest
 from services.pricing_quote_service import (
     amount_string, canonical_bytes, economic_lines, money, refuse, resolve_currency,
@@ -109,23 +111,31 @@ async def _zero_effects(db, source):
         refuse('NEGOTIATION_SOURCE_CHANGED', 'The draft has retained economic effects')
 
 
+def _stored_digest(payload):
+    # Old readers hash the bare payload. A new offer must never validate there.
+    if pack.FORMAT in payload:
+        return proposal_digest({'contract': 's3-pack-v1', 'payload': payload})
+    return proposal_digest(payload)
+
+
 def _verify_proposal(proposal):
     try:
         payload = proposal.payload
+        pack.verify_format(payload)
         expected = {'proposal_id': str(proposal.id), 'version': proposal.version,
                     'source_order_id': str(proposal.source_order_id),
                     'wholesaler': str(proposal.wholesaler_id), 'retailer': str(proposal.retailer_id),
                     'proposer': str(proposal.created_by),
                     'expires_at': proposal.expires_at.astimezone(timezone.utc).isoformat()}
         if (any(payload.get(key) != value for key, value in expected.items())
-                or not hmac.compare_digest(proposal_digest(payload), proposal.digest)
+                or not hmac.compare_digest(_stored_digest(payload), proposal.digest)
                 or payload['source']['order_id'] != str(proposal.source_order_id)
                 or payload['source']['wholesaler'] != str(proposal.wholesaler_id)
                 or payload['source']['retailer'] != str(proposal.retailer_id)):
             refuse('NEGOTIATION_INTEGRITY', 'The stored proposal identity cannot be verified')
         identifiers = ('sku_id', 'quantity', 'unit', 'package_quantity')
-        if ([{k: line[k] for k in identifiers} for line in payload['lines']] !=
-                [{k: line[k] for k in identifiers} for line in payload['source']['lines']]):
+        if (canonical_bytes([{k: line[k] for k in identifiers} for line in payload['lines']]) !=
+                canonical_bytes([{k: line[k] for k in identifiers} for line in payload['source']['lines']])):
             refuse('NEGOTIATION_INTEGRITY', 'The proposed selection differs from its source')
         for key in ('country', 'currency', 'registration'):
             if payload[key] != payload['source'][key]:
@@ -147,7 +157,8 @@ def _accepted_fingerprint(proposal, actor_id):
 
 def _accepted_quote(proposal):
     payload = deepcopy(proposal.payload)
-    return {key: payload[key] for key in ('tenant', 'wholesaler', 'retailer', 'country',
+    basis = {key: payload[key] for key in (pack.FORMAT, pack.BASIS) if key in payload}
+    return basis | {key: payload[key] for key in ('tenant', 'wholesaler', 'retailer', 'country',
             'currency', 'registration', 'lines', 'total')} | {
         'actor': str(proposal.decided_by), 'operation': OPERATION,
         'negotiation': {'id': str(proposal.id), 'version': proposal.version,
@@ -163,11 +174,12 @@ async def _verify_accepted(db, proposal, source=None):
         Order.id == proposal.accepted_order_id, Order.is_deleted.is_(False),
         Order.wholesaler_id == proposal.wholesaler_id, Order.retailer_id == proposal.retailer_id,
     ).execution_options(populate_existing=True))).scalar_one_or_none()
+    accepted = canonical_bytes(_accepted_quote(proposal))
     if (order is None or order.replaces_order_id != proposal.source_order_id
             or order.creation_operation != OPERATION or order.created_by != proposal.decided_by
             or order.creation_key_digest != proposal.accept_key_digest
             or order.creation_fingerprint != fingerprint or proposal.accepted_intent_digest != fingerprint
-            or order.quote_seen != _accepted_quote(proposal) or order.quote_resolved != _accepted_quote(proposal)):
+            or canonical_bytes(order.quote_seen) != accepted or canonical_bytes(order.quote_resolved) != accepted):
         refuse('NEGOTIATION_INTEGRITY', 'The replacement cannot be bound to durable customer consent')
     if source is None:
         source = (await db.execute(select(Order).where(Order.id == proposal.source_order_id,
@@ -178,15 +190,53 @@ async def _verify_accepted(db, proposal, source=None):
     _assert_source_snapshot(source, proposal)
     # Include each actual price and subtotal, not just an equal order total.
     actual = order_snapshot(order)
-    if (economic_lines(actual) != economic_lines(proposal.payload)
+    if ((pack.FORMAT in proposal.payload and actual['lines'] != proposal.payload['lines'])
+            or economic_lines(actual) != economic_lines(proposal.payload)
             or actual['total'] != proposal.payload['total']):
         refuse('NEGOTIATION_INTEGRITY', 'The accepted line snapshots changed')
     return order
 
 
 async def create_proposal(db, *, order_id, wholesaler_id, actor_id, request):
-    source = await _locked_source(db, order_id, wholesaler_id)
+    return await _create(db, order_id, wholesaler_id, actor_id, request, None)
+
+
+async def propose_with_basis(db, *, order_id, wholesaler_id, retailer_id, actor_id, request):
+    parties = pack.Parties(wholesaler_id, retailer_id, actor_id)
+    await parties.authorize(db, 'offer', first=True)
+    return await _create(db, order_id, wholesaler_id, actor_id, request, parties)
+
+
+async def _lock_items(db, order):
+    items = (await db.scalars(select(OrderItem).where(OrderItem.order_id == order.id)
+                              .order_by(OrderItem.id).with_for_update()
+                              .execution_options(populate_existing=True))).all()
+    if any(item.is_deleted for item in items):
+        pack.invalid()
+    set_committed_value(order, 'items', items)
+
+
+def _legacy_writer(payload):
+    if pack.FORMAT in payload:
+        refuse('NEGOTIATION_PACK_REQUIRED', 'Use the packaging-aware negotiation workflow')
+
+
+async def _create(db, order_id, wholesaler_id, actor_id, request, parties):
+    source = await _locked_source(db, order_id, wholesaler_id, parties.retailer if parties else None)
     await _zero_effects(db, source)
+    if parties:
+        await _lock_items(db, source)
+    prior = await db.scalar(select(Proposal).where(Proposal.accepted_order_id == source.id)
+                            .execution_options(populate_existing=True))
+    if source.creation_operation == OPERATION or prior is not None:
+        if prior is None or source.creation_operation != OPERATION:
+            pack.invalid()
+        _verify_proposal(prior)
+        if not parties:
+            _legacy_writer(prior.payload)
+        else:
+            # The new offer has its own terms. Only verify the old history.
+            await _verify_accepted(db, prior)
     snapshot = order_snapshot(source)
     currency = await resolve_currency(db, wholesaler_id)
     pending = (await db.execute(select(Proposal.id).where(
@@ -212,11 +262,15 @@ async def create_proposal(db, *, order_id, wholesaler_id, actor_id, request):
                'registration': currency.registration_id, 'expires_at': expiry.isoformat(),
                'source': snapshot, 'lines': lines,
                'total': format(money(sum((Decimal(line['subtotal']) for line in lines), Decimal(0)), currency.currency), 'f')}
+    if parties:
+        payload[pack.FORMAT] = 1
+        payload[pack.BASIS] = await pack.locked_facts(db, parties, payload, 'offer')
     proposal = Proposal(id=pid, source_order_id=source.id, wholesaler_id=source.wholesaler_id,
         retailer_id=source.retailer_id, created_by=UUID(str(actor_id)), version=version,
-        expires_at=expiry, payload=payload, digest=proposal_digest(payload), status='pending')
+        expires_at=expiry, payload=payload, digest=_stored_digest(payload), status='pending')
     _verify_proposal(proposal)
-    await validate_negotiated_units(db, wholesaler_id=source.wholesaler_id, payload=payload)
+    if not parties:
+        await validate_negotiated_units(db, wholesaler_id=source.wholesaler_id, payload=payload)
     await require_unexpired(db, proposal)
     db.add(proposal)
     await db.flush()
@@ -243,6 +297,20 @@ async def decide_proposal(db, *, order_id, proposal_id, wholesaler_id, actor_id,
 
 async def accept_proposal(db, *, order_id, proposal_id, wholesaler_id, retailer_id,
                           actor_id, decision, idempotency_key):
+    return await _accept(db, order_id, proposal_id, wholesaler_id, retailer_id, actor_id,
+                         decision, idempotency_key, None)
+
+
+async def accept_with_basis(db, *, order_id, proposal_id, wholesaler_id, retailer_id,
+                            actor_id, decision, idempotency_key):
+    parties = pack.Parties(wholesaler_id, retailer_id, actor_id)
+    await parties.authorize(db, 'accept', first=True)
+    return await _accept(db, order_id, proposal_id, wholesaler_id, retailer_id, actor_id,
+                         decision, idempotency_key, parties)
+
+
+async def _accept(db, order_id, proposal_id, wholesaler_id, retailer_id, actor_id,
+                  decision, idempotency_key, parties):
     key_digest = creation_key_digest(idempotency_key)
     lock_key = proposal_digest({'tenant': str(wholesaler_id), 'retailer': str(retailer_id),
                                 'actor': str(actor_id), 'operation': OPERATION, 'key': key_digest})
@@ -250,6 +318,8 @@ async def accept_proposal(db, *, order_id, proposal_id, wholesaler_id, retailer_
                      {'key': int.from_bytes(bytes.fromhex(lock_key)[:8], 'big', signed=True)})
     source = await _locked_source(db, order_id, wholesaler_id, retailer_id)
     proposal = await _proposal(db, source, proposal_id, decision)
+    if parties:
+        await parties.authorize(db, 'accept', first=False)
     existing = (await db.execute(select(Proposal.id).where(
         Proposal.wholesaler_id == source.wholesaler_id, Proposal.retailer_id == source.retailer_id,
         Proposal.decided_by == UUID(str(actor_id)), Proposal.accept_key_digest == key_digest,
@@ -266,8 +336,14 @@ async def accept_proposal(db, *, order_id, proposal_id, wholesaler_id, retailer_
     if proposal.status != 'pending':
         refuse('NEGOTIATION_ALREADY_DECIDED', 'This proposal already has a terminal decision')
     await _zero_effects(db, source)
+    if parties:
+        await _lock_items(db, source)
     _assert_source_snapshot(source, proposal)
-    await validate_negotiated_units(db, wholesaler_id=source.wholesaler_id, payload=proposal.payload)
+    if parties:
+        await pack.require_current(db, parties, proposal.payload, 'accept')
+    else:
+        _legacy_writer(proposal.payload)
+        await validate_negotiated_units(db, wholesaler_id=source.wholesaler_id, payload=proposal.payload)
     await require_unexpired(db, proposal)
     items = [{
         'sellable_unit_id': line['sku_id'], 'product_name': line['product_name'],
@@ -293,6 +369,8 @@ async def accept_proposal(db, *, order_id, proposal_id, wholesaler_id, retailer_
         from services.order_command_service import OrderCommandService
         await OrderCommandService(db).cancel_order(source.id, updated_by=str(actor_id))
         await db.flush()
+        if parties:
+            await _verify_accepted(db, proposal)
     return proposal, False
 
 
@@ -321,9 +399,30 @@ async def lock_confirmation_proposal(db, order):
         if proposal is None:
             refuse('NEGOTIATION_CONSENT_REQUIRED', 'A persisted accepted proposal is required')
         _verify_proposal(proposal)
+        _legacy_writer(proposal.payload)
         await assert_binding(db, order.wholesaler_id, order.retailer_id)
         await _verify_accepted(db, proposal)
     return proposal
+
+
+async def check_negotiated_draft(db, *, order_id, proposal_id, wholesaler_id, retailer_id, actor_id):
+    """Check a saved S3 draft under the caller's locks. No transferable approval."""
+    parties = pack.Parties(wholesaler_id, retailer_id, actor_id)
+    await parties.authorize(db, 'confirm', first=True)
+    order = await _locked_source(db, order_id, wholesaler_id, retailer_id)
+    if order.status != OrderStatus.DRAFT:
+        refuse('ORDER_NOT_DRAFT', 'Only draft orders may enter confirmation')
+    proposal = await db.scalar(select(Proposal).where(
+        Proposal.id == proposal_id, Proposal.accepted_order_id == order.id,
+        Proposal.wholesaler_id == wholesaler_id, Proposal.retailer_id == retailer_id,
+    ).with_for_update().execution_options(populate_existing=True))
+    if proposal is None or order.creation_operation != OPERATION:
+        refuse('NEGOTIATION_CONSENT_REQUIRED', 'Expected the accepted proposal for this draft')
+    _verify_proposal(proposal)
+    await _lock_items(db, order)
+    await _verify_accepted(db, proposal)
+    await pack.require_current(db, parties, proposal.payload, 'confirm')
+    await require_unexpired(db, proposal)
 
 
 async def validate_negotiated_confirmation(db, order):

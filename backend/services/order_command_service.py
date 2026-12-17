@@ -128,6 +128,13 @@ class _DraftScope:
     actor: uuid.UUID
 
 
+@dataclass(frozen=True)
+class _NegotiatedScope(_DraftScope):
+    proposal_id: uuid.UUID
+    version: int
+    digest: str
+
+
 def _publish_confirmations(session):
     if not session.in_nested_transaction():
         for result, intents in session.info.pop('pending_pack_confirmations', ()):
@@ -203,6 +210,18 @@ class OrderCommandService:
         must propagate to the caller. The savepoint also prevents a caller that
         catches a late refusal from committing just the reservations/status.
         """
+        return await self._confirm_internal(order_id, _DraftScope(wholesaler, retailer, actor))
+
+    async def confirm_negotiated_draft(
+        self, order_id: uuid.UUID, *, wholesaler: uuid.UUID, retailer: uuid.UUID, actor: uuid.UUID,
+        proposal_id: uuid.UUID, version: int, digest: str,
+    ) -> OrderCommandResult:
+        """Internal merchant decision. The intent identifies the agreement, never its price."""
+        return await self._confirm_internal(
+            order_id, _NegotiatedScope(wholesaler, retailer, actor, proposal_id, version, digest),
+        )
+
+    async def _confirm_internal(self, order_id, scope: _DraftScope) -> OrderCommandResult:
         db = self.db
         if (not db.in_transaction() or db.in_nested_transaction()
                 or db.new or db.dirty or db.deleted):
@@ -214,11 +233,20 @@ class OrderCommandService:
 
         async with db.begin_nested():
             result = await self.confirm_order(
-                order_id, updated_by=str(actor), _scope=_DraftScope(wholesaler, retailer, actor),
+                order_id, updated_by=str(scope.actor), _scope=scope,
             )
         intents, result.notification_intents = result.notification_intents, []
         session.info.setdefault("pending_pack_confirmations", []).append((result, intents))
         return result
+
+    async def _decide_negotiated(self, order, proposal, parties, scope: _NegotiatedScope):
+        from services.order_negotiation_service import decide_pack_confirmation
+
+        stocks = await self._prelock_stocks(order.items, require_active=True)
+        await decide_pack_confirmation(
+            self.db, order, proposal, parties, version=scope.version, digest=scope.digest,
+        )
+        return stocks
 
     @_protect_legacy_agreement
     async def confirm_order(
@@ -271,19 +299,29 @@ class OrderCommandService:
             if proposal is not None:
                 await negotiation.decide_legacy_confirmation(self.db, order, proposal, actor)
         else:
-            # Only confirm_saved_draft supplies this identity. It contains no
-            # permission flags, quote decision, stock objects or lock claims.
-            from services.pack_confirmation_guard import _checked_draft
-
+            # Both internal commands use the same savepoint and outer commit hooks.
             actor = _scope.actor
             if not self.db.in_nested_transaction() or updated_by != str(actor):
                 raise ValueError("Expected the internal confirmation transaction")
-            order, stocks = await _checked_draft(
-                self.db, wholesaler=_scope.wholesaler, retailer=_scope.retailer,
-                actor=actor, order_id=order_id,
-            )
-            self._validate_transition(order, OrderState.CONFIRMED)
-            self._validate_item_identities(order)
+            if isinstance(_scope, _NegotiatedScope):
+                from services import order_negotiation_service as negotiation
+
+                order, proposal, parties = await negotiation._lock_accepted_draft(
+                    self.db, order_id=order_id, proposal_id=_scope.proposal_id,
+                    wholesaler_id=_scope.wholesaler, retailer_id=_scope.retailer, actor_id=actor,
+                )
+                self._validate_transition(order, OrderState.CONFIRMED)
+                self._validate_item_identities(order)
+                stocks = await self._decide_negotiated(order, proposal, parties, _scope)
+            else:
+                from services.pack_confirmation_guard import _checked_draft
+
+                order, stocks = await _checked_draft(
+                    self.db, wholesaler=_scope.wholesaler, retailer=_scope.retailer,
+                    actor=actor, order_id=order_id,
+                )
+                self._validate_transition(order, OrderState.CONFIRMED)
+                self._validate_item_identities(order)
 
         reservations = await self._reserve_inventory(order, stocks)
 

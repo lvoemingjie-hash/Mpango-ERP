@@ -8,7 +8,7 @@ from sqlalchemy import text
 from core.domain.pack_pricing import PricingMode
 from services.inventory_service import InventoryService
 from services.order_creation_service import assert_binding
-from services.pack_inventory import lock_pack_catalog
+from services.pack_inventory import find_groups, lock_pack_catalog
 from services.pricing_quote_service import refuse, validate_negotiated_units
 from services.staff_management_service import current_staff_access
 
@@ -196,6 +196,10 @@ async def locked_facts(db, parties, payload, action):
     # The original validator re-enters only selected SKU locks already held in C.
     await validate_negotiated_units(db, wholesaler_id=parties.wholesaler, payload=payload)
     await parties.authorize(db, action, first=False)
+    return await _read_basis(db, codes, groups)
+
+
+async def _read_basis(db, codes, groups):
     policies = {}
     group_ids = {g.id for sid, g in groups.items() if sid in codes and sid == g.bottle_sku_id}
     if group_ids:
@@ -237,6 +241,17 @@ async def locked_facts(db, parties, payload, action):
 
 async def require_current(db, parties, payload, action):
     current = await locked_facts(db, parties, payload, action)
+    _compare_basis(payload, current)
+
+
+async def recheck_locked_basis(db, payload):
+    """Read group identity and applicable policies without acquiring any more row locks."""
+    codes = {UUID(line['sku_id']): line['sku_code'] for line in payload['lines']}
+    groups = await find_groups(db, codes)
+    _compare_basis(payload, await _read_basis(db, codes, groups))
+
+
+def _compare_basis(payload, current):
     if FORMAT not in payload:
         if any(row['role'] != 'unbound' for row in current):
             refuse('NEGOTIATION_BASIS_MISSING', 'Request a new proposal with packaging evidence')

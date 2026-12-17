@@ -421,7 +421,7 @@ async def protect_confirmation_actor(db, order_id, actor):
         return merchant
 
 
-async def decide_legacy_confirmation(db, order, proposal, actor):
+async def _lock_confirmation_binding(db, order, proposal):
     """Last business lock, after all catalog and stock locks. No new locks below it."""
     binding = (await db.execute(text("""
         SELECT b.id, b.tenant_user_id FROM public.wholesaler_retailer_bindings b
@@ -433,6 +433,10 @@ async def decide_legacy_confirmation(db, order, proposal, actor):
         refuse('BINDING_NOT_FOUND', 'The retailer binding is missing or inactive')
     if binding.tenant_user_id != proposal.decided_by:
         refuse('NEGOTIATION_CONTEXT_CHANGED', 'Customer mapping changed', status=403)
+
+
+async def decide_legacy_confirmation(db, order, proposal, actor):
+    await _lock_confirmation_binding(db, order, proposal)
     await _authorize_legacy_confirmation(db, order.wholesaler_id, actor, first=False)
     # Proposal, order and items are already locked. Never reprice the agreement.
     _verify_proposal(proposal)
@@ -453,8 +457,7 @@ async def lock_confirmation_proposal(db, order):
     return proposal
 
 
-async def check_negotiated_draft(db, *, order_id, proposal_id, wholesaler_id, retailer_id, actor_id):
-    """Check a saved S3 draft under the caller's locks. No transferable approval."""
+async def _lock_accepted_draft(db, *, order_id, proposal_id, wholesaler_id, retailer_id, actor_id):
     parties = pack.Parties(wholesaler_id, retailer_id, actor_id)
     await parties.authorize(db, 'confirm', first=True)
     order = await _locked_source(db, order_id, wholesaler_id, retailer_id)
@@ -469,6 +472,30 @@ async def check_negotiated_draft(db, *, order_id, proposal_id, wholesaler_id, re
     _verify_proposal(proposal)
     await _lock_items(db, order)
     await _verify_accepted(db, proposal)
+    return order, proposal, parties
+
+
+async def decide_pack_confirmation(db, order, proposal, parties, *, version, digest):
+    """After the complete stock prelock, check consent at the last business barrier."""
+    # The unit validator re-enters only SKU locks held by the complete catalog prelock.
+    await validate_negotiated_units(db, wholesaler_id=parties.wholesaler, payload=proposal.payload)
+    await _lock_confirmation_binding(db, order, proposal)
+    await parties.authorize(db, 'confirm', first=False)
+    if (type(version) is not int or version != proposal.version or type(digest) is not str
+            or not digest.isascii() or not hmac.compare_digest(proposal.digest, digest)):
+        refuse('NEGOTIATION_INTENT_CONFLICT', 'Recheck the agreed proposal version and digest')
+    _verify_proposal(proposal)
+    await _verify_accepted(db, proposal)
+    await pack.recheck_locked_basis(db, proposal.payload)
+    await require_unexpired(db, proposal)
+
+
+async def check_negotiated_draft(db, *, order_id, proposal_id, wholesaler_id, retailer_id, actor_id):
+    """Check a saved S3 draft under the caller's locks. No transferable approval."""
+    _, proposal, parties = await _lock_accepted_draft(
+        db, order_id=order_id, proposal_id=proposal_id,
+        wholesaler_id=wholesaler_id, retailer_id=retailer_id, actor_id=actor_id,
+    )
     await pack.require_current(db, parties, proposal.payload, 'confirm')
     await require_unexpired(db, proposal)
 

@@ -1,4 +1,4 @@
-"""Unregistered HTTP adapters for new drafts only. The request owns commit."""
+"""Unregistered HTTP adapters for new drafts and targeted replacements. The request owns commit."""
 import json
 from uuid import UUID
 
@@ -41,23 +41,23 @@ async def _inputs(request, model):
     return _parse(model, raw)
 
 
-async def _submit(request, db, buyer, body):
+async def _submit(request, db, buyer, body, *, replaces: UUID | None):
     keys = request.headers.getlist('X-Idempotency-Key')
     if len(keys) != 1:
         refuse('MISSING_IDEMPOTENCY_KEY', 'Provide one request key', status=400)
     # Validate the buyer before looking up any compatibility codes. Submission
     # itself reauthorizes and arbitrates committed replay vs new consent.
-    source = await buyer.authorize(db)
+    source = await buyer.authorize(db, replacing=replaces is not None)
     cart = await _cart(db, body, source.tenant_schema)
     try:
         result = await persist_draft(db, buyer, cart, token=body.quote_token,
-                                     request_key=keys[0], notes=body.notes)
+                                     request_key=keys[0], notes=body.notes, replaces=replaces)
     except PriceRefused as exc:
         refuse(exc.code, 'Review the selected items and request a fresh quote')
     order = await get_order_for_retailer(db, str(result.order_id), str(buyer.wholesaler),
                                          str(buyer.retailer))
     if (order is None or order.created_by != buyer.actor
-            or order.creation_operation != buyer.operation or order.replaces_order_id is not None):
+            or order.creation_operation != buyer.operation or order.replaces_order_id != replaces):
         refuse('ORDER_NOT_FOUND', 'Order not found', status=404)
     return order, result.replayed
 
@@ -67,16 +67,29 @@ async def create_merchant(
     token: TokenPayload = Depends(RequirePermission('orders:create')),
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> OrderResponse:
+    return await _merchant(request, response, token, db, None)
+
+
+async def replace_merchant(
+    order_id: UUID, request: Request, response: Response,
+    token: TokenPayload = Depends(RequirePermission('orders:create')),
+    _update: TokenPayload = Depends(RequirePermission('orders:update')),
+    db: AsyncSession = Depends(get_tenant_db_session),
+) -> OrderResponse:
+    return await _merchant(request, response, token, db, order_id)
+
+
+async def _merchant(request, response, token, db, target):
     tenant, actor = await _quote_identity(request, db, token)
     body = await _inputs(request, _MerchantDraft)
     try:
         retailer = UUID(body.retailer_id)
     except ValueError:
         refuse('RETAILER_REQUIRED', 'Select a valid retailer', status=422)
-    order, replayed = await _submit(request, db, Buyer(tenant, retailer, actor, 'merchant-create'), body)
+    buyer = Buyer(tenant, retailer, actor, 'merchant-create')
+    order, replayed = await _submit(request, db, buyer, body, replaces=target)
     response.status_code = status.HTTP_201_CREATED
-    return OrderResponse(data=order_to_schema(order),
-                         message='Existing draft replayed' if replayed else 'Order created successfully')
+    return OrderResponse(data=order_to_schema(order), message=_message(replayed, target, 'Order created successfully'))
 
 
 async def create_client(
@@ -85,12 +98,31 @@ async def create_client(
     token: TokenPayload = Depends(RequirePermission('client:orders:create')),
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> DataResponse[ClientOrderView]:
+    return await _client(request, response, token, db, client, None)
+
+
+async def replace_client(
+    order_id: UUID, request: Request, response: Response,
+    client: ClientIdentity = Depends(resolve_client_identity),
+    token: TokenPayload = Depends(RequirePermission('client:orders:create')),
+    db: AsyncSession = Depends(get_tenant_db_session),
+) -> DataResponse[ClientOrderView]:
+    return await _client(request, response, token, db, client, order_id)
+
+
+async def _client(request, response, token, db, client, target):
     tenant, actor = await _quote_identity(request, db, token)
     if client.token is not token or client.user_id != str(actor) or client.tenant_id != str(tenant):
         refuse('QUOTE_CONTEXT_CHANGED', 'Inconsistent retailer identity', status=403)
     body = await _inputs(request, _ClientDraft)
     buyer = Buyer(tenant, UUID(client.retailer_id), actor, 'client-create')
-    order, replayed = await _submit(request, db, buyer, body)
+    order, replayed = await _submit(request, db, buyer, body, replaces=target)
     response.status_code = status.HTTP_201_CREATED
     return DataResponse(data=_order_to_client_view(order),
-                        message='Existing draft replayed' if replayed else 'Order submitted successfully')
+                        message=_message(replayed, target, 'Order submitted successfully'))
+
+
+def _message(replayed, target, created):
+    if replayed:
+        return 'Existing draft replayed'
+    return 'Old draft cancelled and replacement created' if target is not None else created

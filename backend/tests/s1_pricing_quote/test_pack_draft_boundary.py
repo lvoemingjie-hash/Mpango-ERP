@@ -72,6 +72,8 @@ def cold(monkeypatch):
                                          (draft.create_merchant, draft.create_client), strict=True):
             app.add_api_route(path + '/candidate-quote', preview, methods=['POST'])
             app.add_api_route(path + '/candidate-create', create, methods=['POST'])
+        for path, replace in zip(PATH, (draft.replace_merchant, draft.replace_client), strict=True):
+            app.add_api_route(path + '/{order_id}/candidate-replace', replace, methods=['POST'])
         app.middleware_stack = app.build_middleware_stack()
         layer = app.middleware_stack
         while not isinstance(layer, IdempotencyMiddleware):
@@ -111,7 +113,7 @@ async def _offer(cold, w, client, pairs, *, headers=None, suffix='candidate-quot
     return dict(raw, notes='same terms', quote_token=v['quote_token']), v
 
 
-async def _post(cold, w, client, body, key, *, headers=None, lost=False):
+async def _post(cold, w, client, body, key, *, headers=None, lost=False, target=None):
     auth = dict(headers or _headers(w, client))
     if key is not None:
         auth['X-Idempotency-Key'] = key
@@ -120,11 +122,12 @@ async def _post(cold, w, client, body, key, *, headers=None, lost=False):
     marker = call_id.set(uuid4().hex[:12])
     try:
         async with cold() as h:
-            r = await h.post(PATH[client] + '/candidate-create', content=raw, headers=auth)
+            suffix = '/candidate-create' if target is None else f'/{target}/candidate-replace'
+            r = await h.post(PATH[client] + suffix, content=raw, headers=auth)
             assert 'X-Idempotency-Replayed' not in r.headers
             if r.status_code >= 400:
                 assert not any(x.get('status_code') == 201 for x in h.store._cache.values())
-            _log('request', tenant=w['wid'], client=client, store=id(h.store),
+            _log('request', tenant=w['wid'], client=client, store=id(h.store), target=target,
                  key_digest=_hash(key) if key else None, body_digest=_hash(raw), lost=lost,
                  status=r.status_code, code=r.json().get('code') if 400 <= r.status_code < 500 else None)
             if lost:

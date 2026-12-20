@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
-import { isAxiosError } from 'axios';
+import { isAxiosError, isCancel } from 'axios';
 import { useNavigate, useSearchParams, Link } from 'react-router-dom';
 import { formatMoney } from '@/utils/printFormat';
 import { orderService } from '@/services/orderService';
@@ -80,7 +80,21 @@ export function buildPaymentSuccessMessage(
   return `Order ${orderId.slice(0, 8)}... marked as ${resp.status}.`;
 }
 
+type Confirmation = 'sending' | 'busy' | 'unknown' | 'checking' | 'unavailable';
+
 export function OrderListPage() {
+  const generation = useAuthStore(s => s.sessionGeneration);
+  return <SessionOrders key={generation} generation={generation} />;
+}
+
+function SessionOrders({ generation }: { generation: number }) {
+  const current = () => generation === useAuthStore.getState().sessionGeneration;
+  const [confirmation, setConfirmation] = useState<Record<string, Confirmation>>({});
+  const inFlight = useRef(new Set<string>());
+  const listing = useRef<Map<string, Order | null> | null>(null);
+  const focusNotice = useRef<string | null>(null);
+  const focusOrder = useRef<string | null>(null);
+
   const user = useAuthStore((s) => s.user);
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -112,12 +126,19 @@ export function OrderListPage() {
   const hasNegotiationPermission = hasUpdatePermission && Boolean(user?.permissions.includes('pricing:write'));
 
   const load = useCallback(async () => {
+    // Preserve any newer per-order checks while this page of results is in flight.
+    const checked = new Map<string, Order | null>();
+    listing.current = checked;
     setLoading(true);
     setError(null);
     try {
       const res = await orderService.getAll(1, 50);
-      setOrders(res.data.data.items);
+      if (listing.current !== checked) return;
+      const rows = res.data.data.items.filter(row => !checked.has(row.id));
+      for (const order of checked.values()) if (order) rows.unshift(order);
+      setOrders(rows);
     } catch (error) {
+      if (listing.current !== checked) return;
       if (isAxiosError(error) && error.response?.status === 403) {
         setError('Your role cannot view sales. Ask the Owner if you need access.');
       } else if (isAxiosError(error) && !error.response && error.code === 'ERR_NETWORK') {
@@ -126,26 +147,78 @@ export function OrderListPage() {
         setError('Could not load orders. Retry, or contact support if the problem persists.');
       }
     } finally {
-      setLoading(false);
+      if (listing.current === checked) {
+        listing.current = null;
+        setLoading(false);
+      }
     }
   }, []);
 
   useEffect(() => { load(); }, [load]);
 
+  const updateConfirmation = (id: string, phase?: Confirmation) => {
+    setConfirmation(previous => {
+      const next = { ...previous };
+      if (phase) next[id] = phase;
+      else delete next[id];
+      return next;
+    });
+  };
+
   const handleConfirm = async (id: string) => {
-    setActionLoading(id);
+    if (!current() || !hasConfirmPermission || confirmation[id] || inFlight.current.has(id)) return;
+    inFlight.current.add(id);
+    updateConfirmation(id, 'sending');
     try {
       await orderService.confirm(id);
+      if (!current()) return;
+      updateConfirmation(id);
       useToastStore.getState().addToast({
         type: 'success',
         title: 'Order Confirmed',
         message: `Order ${id.slice(0, 8)}... has been confirmed.`,
       });
       await load();
-    } catch {
-      // Error toast handled by global interceptor
+    } catch (error) {
+      if (!current()) return;
+      const response = isAxiosError(error) ? error.response : undefined;
+      if (isCancel(error) || (response && response.status < 500)) {
+        updateConfirmation(id);
+      } else {
+        const busy = response?.status === 503 && response.data?.code === 'ORDER_CONFIRMATION_BUSY';
+        focusNotice.current = id;
+        updateConfirmation(id, busy ? 'busy' : 'unknown');
+      }
     } finally {
-      setActionLoading(null);
+      inFlight.current.delete(id);
+    }
+  };
+
+  const checkStatus = async (id: string) => {
+    if (!current() || !user?.permissions.includes('orders:read') || inFlight.current.has(id)) return;
+    inFlight.current.add(id);
+    updateConfirmation(id, 'checking');
+    try {
+      const { data } = await orderService.getById(id, 'check-confirmation');
+      if (!current()) return;
+      const order = data.data;
+      if (!data.success || order?.id !== id || !user.tenant_id || order.wholesaler_id !== user.tenant_id ||
+          !Object.prototype.hasOwnProperty.call(ALLOWED_TRANSITIONS, order.status) ||
+          !useAuthStore.getState().user?.permissions.includes('orders:read')) {
+        throw new Error('Order unavailable');
+      }
+      // The original order can have moved beyond the first 50 rows.
+      listing.current?.set(id, order);
+      focusOrder.current = id;
+      setOrders(rows => [order, ...rows.filter(row => row.id !== id)]);
+      updateConfirmation(id);
+    } catch {
+      if (!current()) return;
+      listing.current?.set(id, null);
+      setOrders(rows => rows.filter(row => row.id !== id));
+      updateConfirmation(id, 'unavailable');
+    } finally {
+      inFlight.current.delete(id);
     }
   };
 
@@ -385,6 +458,10 @@ export function OrderListPage() {
     }
   };
 
+  if (Object.keys(confirmation).length && !user?.permissions.includes('orders:read')) {
+    return <p role="alert">Your role cannot view sales. Ask the Owner if you need access.</p>;
+  }
+
   return (
     <div>
       <PageHeader
@@ -408,6 +485,31 @@ export function OrderListPage() {
         }
       />
 
+      {Object.entries(confirmation).map(([id, phase]) => phase !== 'sending' && (
+        <section key={id} aria-label={`Confirmation for order ${id}`}
+          tabIndex={-1}
+          ref={node => {
+            if (node && focusNotice.current === id) {
+              focusNotice.current = null;
+              node.focus();
+            }
+          }}
+          className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950">
+          <div className="min-w-0" role="status">
+            <p className="break-all font-medium">Order #{id}</p>
+            <p className="mt-1">
+              {phase === 'busy' && 'Confirmation is busy. Check this order’s status before trying again.'}
+              {phase === 'unknown' && 'We couldn’t verify the result. Check this order’s status.'}
+              {phase === 'checking' && 'Checking this order’s status…'}
+              {phase === 'unavailable' && 'We couldn’t check this order. Check your access and try again.'}
+            </p>
+          </div>
+          <button type="button" className="btn-secondary text-sm"
+            disabled={phase === 'checking' || !user?.permissions.includes('orders:read')}
+            onClick={() => void checkStatus(id)}>Check order status</button>
+        </section>
+      ))}
+
       {loading && <TableSkeleton />}
       {error && (
         <div className="mt-6 flex items-center gap-3 rounded-md bg-red-50 px-4 py-3 text-sm text-red-700">
@@ -422,7 +524,7 @@ export function OrderListPage() {
         </div>
       )}
 
-      {!loading && !error && orders.length === 0 && (
+      {!loading && !error && orders.length === 0 && !Object.keys(confirmation).length && (
         <EmptyState
           icon={ClipboardDocumentListIcon}
           title="Ready to make your first sale?"
@@ -445,13 +547,13 @@ export function OrderListPage() {
                   Order ID
                 </th>
                 <th scope="col" className="px-6 py-3 text-left text-xs font-medium uppercase tracking-wider text-gray-500">
+                  Status
+                </th>
+                <th scope="col" className="px-6 py-3 text-left text-xs font-medium uppercase tracking-wider text-gray-500">
                   Customer
                 </th>
                 <th scope="col" className="px-6 py-3 text-left text-xs font-medium uppercase tracking-wider text-gray-500">
                   Date
-                </th>
-                <th scope="col" className="px-6 py-3 text-left text-xs font-medium uppercase tracking-wider text-gray-500">
-                  Status
                 </th>
                 <th scope="col" className="px-6 py-3 text-left text-xs font-medium uppercase tracking-wider text-gray-500">
                   Total
@@ -464,17 +566,24 @@ export function OrderListPage() {
             <tbody className="divide-y divide-gray-200">
               {orders.map((o) => (
                 <tr key={o.id} className="hover:bg-gray-50">
-                  <th scope="row" className="whitespace-nowrap px-3 py-4 text-left text-sm font-medium text-gray-900 sm:px-6">
+                  <th scope="row" tabIndex={-1} ref={node => {
+                    if (node && focusOrder.current === o.id) {
+                      focusOrder.current = null;
+                      node.focus();
+                    }
+                  }} className="whitespace-nowrap px-3 py-4 text-left text-sm font-medium text-gray-900 sm:px-6">
                     {o.id.slice(0, 8)}
                   </th>
+                  <td className="whitespace-nowrap px-6 py-4">
+                    {confirmation[o.id] && confirmation[o.id] !== 'sending'
+                      ? <span className="text-amber-800">Check status</span>
+                      : <StatusBadge status={o.status} />}
+                  </td>
                   <td className="min-w-28 max-w-56 break-words px-3 py-4 text-sm text-gray-700 sm:px-6">
                     {o.retailer_name ?? 'Customer not available'}
                   </td>
                   <td className="whitespace-nowrap px-6 py-4 text-sm text-gray-500">
                     {new Date(o.created_at).toLocaleDateString()}
-                  </td>
-                  <td className="whitespace-nowrap px-6 py-4">
-                    <StatusBadge status={o.status} />
                   </td>
                   <td className="whitespace-nowrap px-6 py-4 text-sm text-gray-500">
                     {formatMoney(o.total_amount, o.currency)}
@@ -497,7 +606,7 @@ export function OrderListPage() {
                       {canConfirm(o.status) && (
                         <button
                           onClick={() => handleConfirm(o.id)}
-                          disabled={!!actionLoading || !hasConfirmPermission}
+                          disabled={!!actionLoading || !hasConfirmPermission || !!confirmation[o.id]}
                           title={!hasConfirmPermission ? "Permission Denied" : undefined}
                           className="text-blue-600 hover:text-blue-900 disabled:opacity-50 disabled:cursor-not-allowed"
                         >
@@ -537,7 +646,7 @@ export function OrderListPage() {
                       {canCancelOrder(o.status) && (
                         <button
                           onClick={() => handleCancel(o.id)}
-                          disabled={!!actionLoading || !hasCancelPermission}
+                          disabled={!!actionLoading || !hasCancelPermission || confirmation[o.id] === 'sending'}
                           title={!hasCancelPermission ? "Permission Denied" : undefined}
                           className="text-red-600 hover:text-red-900 disabled:opacity-50 disabled:cursor-not-allowed"
                         >

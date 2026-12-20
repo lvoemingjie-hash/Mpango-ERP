@@ -34,8 +34,10 @@ export const orderService = {
       params: { page, size, ...(status ? { status } : {}) },
     }),
 
-  getById: (id: string) =>
-    api.get<ApiResponse<Order>>(`/orders/${id}`),
+  getById: (id: string, purpose?: 'check-confirmation') =>
+    api.get<ApiResponse<Order>>(`/orders/${id}`, purpose === 'check-confirmation'
+      ? { confirmationFeedback: true, headers: { 'Cache-Control': 'no-cache' } }
+      : undefined),
 
   preview: (data: Omit<WholesalerOrderCreateRequest, 'quote_token' | 'notes'>) =>
     api.post<ApiResponse<ServerQuote>>('/orders/quote', data),
@@ -47,7 +49,7 @@ export const orderService = {
     api.post<ApiResponse<Order>>(`/orders/${id}/replace-draft`, data, { headers: { 'X-Idempotency-Key': key } }),
 
   confirm: (id: string) =>
-    api.post<ApiResponse<{ order_id: string; status: string }>>(`/orders/${id}/confirm`),
+    api.post<ApiResponse<{ order_id: string; status: string }>>(`/orders/${id}/confirm`, undefined, { confirmationFeedback: true }),
 
   cancel: (id: string) =>
     api.post<ApiResponse<{ order_id: string; status: string }>>(`/orders/${id}/cancel`),

@@ -25,6 +25,8 @@ declare module 'axios' {
   export interface AxiosRequestConfig {
     skipAuthInterceptors?: boolean;
     localPricingFeedback?: boolean;
+    /** Presentation only. The sales page owns recovery for this exact request. */
+    confirmationFeedback?: boolean;
     /** Local caller ownership only; never serialized into the HTTP payload. */
     authAttempt?: AuthAttempt;
     requiresAuthAttempt?: boolean;
@@ -148,9 +150,6 @@ api.interceptors.response.use(
     const originalRequest = error.config as SessionRequest | undefined;
     const status = error.response?.status;
     const detail = error.response?.data;
-    const errorCode = detail && 'error' in detail ? detail.error.code : '';
-    const errorMsg = detail && 'error' in detail ? detail.error.message : error.message;
-
     // DC-12R1-MVP-L1-J1-H2-A-R1: public credential-bearing requests opted
     // out via skipAuthInterceptors never reach the global toast echo nor the
     // 401 refresh/logout machinery — their only failure surface is the
@@ -162,6 +161,15 @@ api.interceptors.response.use(
     // response may refresh, toast, revalidate authority, logout or redirect B.
     if (!originalRequest) return Promise.reject(error);
     if (!ownsSession(originalRequest._sessionGeneration) || !ownsCaller(originalRequest)) return Promise.reject(superseded());
+
+    // Keep authentication, authority refresh and unrelated requests on their existing paths.
+    if (originalRequest.confirmationFeedback && status && status >= 500 &&
+        ((originalRequest.method === 'post' && /^\/orders\/[^/]+\/confirm$/.test(originalRequest.url ?? '')) ||
+         (originalRequest.method === 'get' && /^\/orders\/[^/]+$/.test(originalRequest.url ?? '')))) {
+      return Promise.reject(error);
+    }
+    const errorCode = detail && 'error' in detail ? detail.error.code : '';
+    const errorMsg = detail && 'error' in detail ? detail.error.message : error.message;
 
     // -----------------------------------------------------------------------
     // Guardrail-aware error toasts (Track E3)

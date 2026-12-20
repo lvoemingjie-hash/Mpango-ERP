@@ -475,11 +475,64 @@ async def _lock_accepted_draft(db, *, order_id, proposal_id, wholesaler_id, reta
     return order, proposal, parties
 
 
+class BindingReadTimeout(TimeoutError):
+    """Only the negotiated decision's last lock read, never a write or commit."""
+
+    def __init__(self, xid, primary):
+        super().__init__("Negotiated confirmation binding read timed out")
+        self.xid = xid
+        self.primary = primary
+
+
+# The timeout can invalidate the driver connection. A Session rollback event
+# alone cannot attest to PostgreSQL's outcome. Identify this top transaction
+# on the existing primary, without allocating an XID or taking another lock.
+_PRIMARY = """pg_catalog.current_database(), pg_catalog.pg_postmaster_start_time(),
+              pg_catalog.inet_server_addr(), pg_catalog.inet_server_port()"""
+
+
+async def _lock_pack_binding(db, order, proposal):
+    from asyncio import current_task
+    from inspect import unwrap
+    from traceback import walk_tb
+
+    from asyncpg.prepared_stmt import PreparedStatement
+
+    connection = await db.connection()
+    witness = (await connection.execute(text(f"""
+        SELECT pg_catalog.pg_current_xact_id_if_assigned()::text, {_PRIMARY}
+        WHERE NOT pg_catalog.pg_is_in_recovery()
+    """))).one_or_none()
+    try:
+        await _lock_confirmation_binding(db, order, proposal)
+    except TimeoutError as exc:
+        # With pinned asyncpg, a bind/execute timeout escapes the prepared
+        # fetch directly. Pool/prepare failures and cancelled tasks do not.
+        # Fail closed if the driver changes its execution path.
+        if (type(exc) is not TimeoutError or exc.__cause__ or exc.__context__
+                or current_task().cancelling() or not connection.invalidated
+                or witness is None or witness[0] is None
+                or not any(frame.f_code is unwrap(PreparedStatement.fetch).__code__
+                           for frame, _ in walk_tb(exc.__traceback__))):
+            raise
+        raise BindingReadTimeout(witness[0], witness[1:]) from exc
+
+
+async def binding_read_aborted(engine, failure: BindingReadTimeout) -> bool:
+    """Single independent observation. An unavailable or ambiguous result is not proof."""
+    async with engine.connect() as check:
+        row = (await check.execute(text(f"""
+            SELECT pg_catalog.pg_xact_status(CAST(:xid AS text)::xid8), {_PRIMARY}
+            WHERE NOT pg_catalog.pg_is_in_recovery()
+        """), {"xid": failure.xid})).one_or_none()
+        return row is not None and row[1:] == failure.primary and row[0] == 'aborted'
+
+
 async def decide_pack_confirmation(db, order, proposal, parties, *, version, digest):
     """After the complete stock prelock, check consent at the last business barrier."""
     # The unit validator re-enters only SKU locks held by the complete catalog prelock.
     await validate_negotiated_units(db, wholesaler_id=parties.wholesaler, payload=proposal.payload)
-    await _lock_confirmation_binding(db, order, proposal)
+    await _lock_pack_binding(db, order, proposal)
     await parties.authorize(db, 'confirm', first=False)
     if (type(version) is not int or version != proposal.version or type(digest) is not str
             or not digest.isascii() or not hmac.compare_digest(proposal.digest, digest)):

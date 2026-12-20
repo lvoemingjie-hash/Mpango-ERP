@@ -1,7 +1,7 @@
 """Unregistered merchant confirmation. Only stored consent selects the command."""
 from uuid import UUID
 
-from fastapi import Depends, Request
+from fastapi import Depends, HTTPException, Request
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -54,9 +54,30 @@ async def confirm(
             if (proposal is None or proposal.source_order_id != row.replaces_order_id
                     or not all('negotiation' in q for q in snapshots)):
                 refuse('NEGOTIATION_CONSENT_REQUIRED', 'Review the accepted proposal')
-            result = await commands.confirm_negotiated_draft(
-                order_id, **scope, proposal_id=proposal.id, version=proposal.version, digest=proposal.digest,
-            )
+            try:
+                result = await commands.confirm_negotiated_draft(
+                    order_id, **scope, proposal_id=proposal.id, version=proposal.version, digest=proposal.digest,
+                )
+            except negotiation.BindingReadTimeout as failure:
+                # The savepoint has unwound. Finish this request's outer
+                # rollback before considering a public error. Never turn an
+                # unknown outcome, pending dispatch or failed rollback into 503.
+                if (db.in_nested_transaction() or not db.in_transaction()
+                        or db.info.get('pending_pack_confirmations')):
+                    raise
+                await db.rollback()
+                if (db.in_transaction() or db.info.get('pending_pack_confirmations')
+                        or getattr(request.state, 'osd1_notification_intents', None)
+                        or not await negotiation.binding_read_aborted(db.bind, failure)):
+                    raise
+                raise HTTPException(
+                    status_code=503, headers={'Cache-Control': 'no-store'},
+                    detail={
+                        'code': 'ORDER_CONFIRMATION_BUSY',
+                        'message': "We couldn't complete this confirmation. "
+                                   "Check the order status before trying again.",
+                    },
+                ) from failure
         else:
             markers = {'negotiation', 's3_pack_version', 's3_pack_basis'}
             if proposal is not None or any(markers.intersection(q) for q in snapshots):

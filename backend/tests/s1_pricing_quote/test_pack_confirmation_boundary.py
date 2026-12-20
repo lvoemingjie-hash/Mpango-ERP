@@ -314,7 +314,8 @@ async def test_deadline(cold, world, notices, mode):
 
     w = world
     pairs, _ = await _setup(w)
-    _, p, oid = await _agreement(cold, w, pairs, ttl=600 if mode == 'valid' else 14)
+    ttl = {'valid': 600, 'expired': 30, 'late_commit': 14}[mode]
+    _, p, oid = await _agreement(cold, w, pairs, ttl=ttl)
     deadline = datetime.fromisoformat(p['expires_at'])
     before = await _window(w)
     staged = []
@@ -342,19 +343,45 @@ async def test_deadline(cold, world, notices, mode):
         assert await gate_binding(blocker, w)
         if mode == 'late_commit':
             event.listen(Session, 'before_commit', late)
+        if mode == 'expired':
+            # Keep setup off the driver's command budget. Schedule from the
+            # database clock and the accepted proposal's original deadline.
+            ready = now = await observer.scalar(CLOCK)
+            while (deadline - now).total_seconds() > 4.8:
+                await asyncio.sleep(.05)
+                now = await observer.scalar(CLOCK)
+            _log('admission', order=oid, ready=ready, entering=now, deadline=deadline)
+            assert now < deadline, 'MEASUREMENT_INVALID_BEFORE_REQUEST'
         task = asyncio.create_task(_command(cold, w, oid))
         try:
             waiter = await _edge(observer, pid, 'wholesaler_retailer_bindings', task)
             start = await observer.scalar(CLOCK)
             assert start < deadline and not notices
             if mode == 'expired':
+                remaining = (deadline - start).total_seconds()
+                _log('wait_budget', order=oid, observed=start, remaining=remaining, deadline=deadline)
+                assert 2 <= remaining <= 5, 'MEASUREMENT_INVALID_LOCK_WINDOW'
+                witness = text("""SELECT query_start, query, pg_blocking_pids(pid) AS blockers,
+                    clock_timestamp() AS observed FROM pg_stat_activity
+                    WHERE pid=:pid AND wait_event_type='Lock'""")
+                first = (await observer.execute(witness, dict(pid=waiter))).one()
+                assert pid in first.blockers and first.observed < deadline
                 await cross(observer)
+                await observer.execute(text('SELECT pg_stat_clear_snapshot()'))
+                last = (await observer.execute(witness, dict(pid=waiter))).one()
+                _log('still_waiting', order=oid, waiter=waiter, holder=pid, blocking=last.blockers,
+                     first_query_start=first.query_start, query_start=last.query_start,
+                     sql=' '.join(last.query.lower().split()), observed=last.observed, deadline=deadline)
+                assert (last.query_start, last.query) == (first.query_start, first.query)
+                assert pid in last.blockers and last.observed >= deadline and not task.done()
             assert pid in await observer.scalar(text('SELECT pg_blocking_pids(:p)'), dict(p=waiter))
             release = await observer.scalar(CLOCK)
             assert (release >= deadline) == (mode == 'expired')
             _log('release', mode=mode, order=oid, blocker=pid, waiter=waiter, start=start,
                  release=release, deadline=deadline)
             await blocker.commit()
+            if mode == 'expired':
+                _log('released', order=oid, holder=pid, waiter=waiter, observed=await observer.scalar(CLOCK))
             r = await task
         finally:
             if mode == 'late_commit':

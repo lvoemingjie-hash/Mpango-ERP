@@ -89,7 +89,14 @@ export function OrderListPage() {
 
 function SessionOrders({ generation }: { generation: number }) {
   const current = () => generation === useAuthStore.getState().sessionGeneration;
-  const [confirmation, setConfirmation] = useState<Record<string, Confirmation>>({});
+  // Keep a distinct marker even after resolution. A callback from an earlier
+  // render must not reopen a write panel after this order has been checked.
+  const [confirmation, setConfirmation] = useState<Record<string, { phase?: Confirmation }>>({});
+  const latest = useRef(confirmation);
+  const unresolved = Object.entries(confirmation).filter(([, entry]) => entry.phase);
+  const isCurrentOrder = (id: string) => current() && latest.current[id] === confirmation[id];
+  const canRead = () => useAuthStore.getState().user?.permissions.includes('orders:read');
+  const canWrite = (id: string) => isCurrentOrder(id) && canRead() && !confirmation[id]?.phase;
   const inFlight = useRef(new Set<string>());
   const listing = useRef<Map<string, Order | null> | null>(null);
   const focusNotice = useRef<string | null>(null);
@@ -157,16 +164,18 @@ function SessionOrders({ generation }: { generation: number }) {
   useEffect(() => { load(); }, [load]);
 
   const updateConfirmation = (id: string, phase?: Confirmation) => {
-    setConfirmation(previous => {
-      const next = { ...previous };
-      if (phase) next[id] = phase;
-      else delete next[id];
-      return next;
-    });
+    latest.current = { ...latest.current, [id]: { phase } };
+    setConfirmation(latest.current);
+    // Invalidate same-order dialogs, including one opened before the POST.
+    setNegotiating(panel => panel?.id === id ? null : panel);
+    setPicking(panel => panel?.id === id ? null : panel);
+    setFulfillment(panel => panel?.id === id ? null : panel);
+    setPayModalOrder(panel => panel?.id === id ? null : panel);
   };
 
   const handleConfirm = async (id: string) => {
-    if (!current() || !hasConfirmPermission || confirmation[id] || inFlight.current.has(id)) return;
+    if (!canWrite(id) || !useAuthStore.getState().user?.permissions.includes('orders:confirm') ||
+        inFlight.current.has(id)) return;
     inFlight.current.add(id);
     updateConfirmation(id, 'sending');
     try {
@@ -195,7 +204,7 @@ function SessionOrders({ generation }: { generation: number }) {
   };
 
   const checkStatus = async (id: string) => {
-    if (!current() || !user?.permissions.includes('orders:read') || inFlight.current.has(id)) return;
+    if (!isCurrentOrder(id) || !user || !canRead() || !confirmation[id]?.phase || inFlight.current.has(id)) return;
     inFlight.current.add(id);
     updateConfirmation(id, 'checking');
     try {
@@ -223,6 +232,7 @@ function SessionOrders({ generation }: { generation: number }) {
   };
 
   const handleCancel = async (id: string) => {
+    if (!canWrite(id) || !useAuthStore.getState().user?.permissions.includes('orders:cancel')) return;
     if (!window.confirm(`Are you sure you want to cancel Order #${id.slice(0, 8)}? This cannot be undone.`)) return;
 
     setActionLoading(id);
@@ -243,7 +253,8 @@ function SessionOrders({ generation }: { generation: number }) {
 
   // Phase 5: structured payment recording via modal
   const handlePaySubmit = async (data: PayOrderData, idempotencyKey: string) => {
-    if (!payModalOrder) return;
+    if (!payModalOrder || !canWrite(payModalOrder.id) ||
+        !useAuthStore.getState().user?.permissions.includes('payments:create')) return;
     const orderId = payModalOrder.id;
     setActionLoading(orderId);
     try {
@@ -271,7 +282,7 @@ function SessionOrders({ generation }: { generation: number }) {
 
   const handleFulfill = async () => {
     const session = useAuthStore.getState();
-    if (!fulfillment || fulfillmentInFlight.current || actionLoading ||
+    if (!fulfillment || !canWrite(fulfillment.id) || fulfillmentInFlight.current || actionLoading ||
         fulfillment.generation !== session.sessionGeneration ||
         !session.user?.permissions.includes('orders:ship')) return;
     const { id } = fulfillment;
@@ -295,6 +306,7 @@ function SessionOrders({ generation }: { generation: number }) {
   };
 
   const handleReturn = async (id: string) => {
+    if (!canWrite(id) || !useAuthStore.getState().user?.permissions.includes('orders:return')) return;
     if (!window.confirm('Are you sure you want to process a full return for this order? This will reverse ledger entries.')) return;
     setActionLoading(id);
     try {
@@ -331,8 +343,11 @@ function SessionOrders({ generation }: { generation: number }) {
   const [payRemaining, setPayRemaining] = useState<number | null>(null);
   const [payAllowCreditSale, setPayAllowCreditSale] = useState(false);
 
-  const handleOpenPayModal = async (order: Order, generation = useAuthStore.getState().sessionGeneration) => {
-    const owns = () => generation === useAuthStore.getState().sessionGeneration;
+  const handleOpenPayModal = useCallback(async (order: Order) => {
+    const marker = confirmation[order.id];
+    const owns = () => generation === useAuthStore.getState().sessionGeneration &&
+      !marker?.phase && latest.current[order.id] === marker &&
+      useAuthStore.getState().user?.permissions.includes('payments:create');
     if (!owns()) return;
     // Fetch prior payments to compute true remaining settlement/exposure.
     try {
@@ -359,7 +374,7 @@ function SessionOrders({ generation }: { generation: number }) {
         message: 'Could not verify the remaining balance. Retry before recording payment.',
       });
     }
-  };
+  }, [confirmation, generation]);
 
   useEffect(() => {
     const collectOrderId = searchParams.get('collect');
@@ -368,6 +383,10 @@ function SessionOrders({ generation }: { generation: number }) {
 
     // Consume the param exactly once before opening the existing payment flow.
     handledCollectIdRef.current = collectOrderId;
+    if (latest.current[collectOrderId]?.phase) {
+      setSearchParams({}, { replace: true });
+      return;
+    }
 
     if (returnTo === 'finance') {
       const ALLOWED_TABS = ['all', 'credit_receivable', 'unpaid_order'] as const;
@@ -404,14 +423,17 @@ function SessionOrders({ generation }: { generation: number }) {
 
     // Fallback: fetch the specific order when it is outside the current page.
     const generation = useAuthStore.getState().sessionGeneration;
-    const owns = () => generation === useAuthStore.getState().sessionGeneration;
+    const marker = latest.current[collectOrderId];
+    const owns = () => generation === useAuthStore.getState().sessionGeneration &&
+      latest.current[collectOrderId] === marker;
     (async () => {
       try {
         const res = await orderService.getById(collectOrderId);
         if (!owns()) return;
         const fetched = res.data.data;
+        if (fetched.id !== collectOrderId) return;
         if (hasPayPermission && canPay(fetched.status)) {
-          void handleOpenPayModal(fetched, generation);
+          void handleOpenPayModal(fetched);
         } else {
           useToastStore.getState().addToast({
             type: 'error',
@@ -430,7 +452,7 @@ function SessionOrders({ generation }: { generation: number }) {
         });
       }
     })();
-  }, [searchParams, loading, payModalOrder, orders, hasPayPermission, setSearchParams]);
+  }, [searchParams, loading, payModalOrder, orders, hasPayPermission, setSearchParams, handleOpenPayModal]);
 
   const canInvoice = (status: OrderStatus) => {
     const noInvoice: OrderStatus[] = ['draft', 'cancelled', 'voided'];
@@ -485,7 +507,7 @@ function SessionOrders({ generation }: { generation: number }) {
         }
       />
 
-      {Object.entries(confirmation).map(([id, phase]) => phase !== 'sending' && (
+      {unresolved.map(([id, { phase }]) => phase !== 'sending' && (
         <section key={id} aria-label={`Confirmation for order ${id}`}
           tabIndex={-1}
           ref={node => {
@@ -524,7 +546,7 @@ function SessionOrders({ generation }: { generation: number }) {
         </div>
       )}
 
-      {!loading && !error && orders.length === 0 && !Object.keys(confirmation).length && (
+      {!loading && !error && orders.length === 0 && !unresolved.length && (
         <EmptyState
           icon={ClipboardDocumentListIcon}
           title="Ready to make your first sale?"
@@ -575,7 +597,7 @@ function SessionOrders({ generation }: { generation: number }) {
                     {o.id.slice(0, 8)}
                   </th>
                   <td className="whitespace-nowrap px-6 py-4">
-                    {confirmation[o.id] && confirmation[o.id] !== 'sending'
+                    {confirmation[o.id]?.phase && confirmation[o.id].phase !== 'sending'
                       ? <span className="text-amber-800">Check status</span>
                       : <StatusBadge status={o.status} />}
                   </td>
@@ -596,17 +618,20 @@ function SessionOrders({ generation }: { generation: number }) {
                   <td className="whitespace-nowrap px-6 py-4 text-right text-sm font-medium">
                     <div className="flex justify-end gap-2">
                       {hasNegotiationPermission && <button className="text-amber-700" onClick={async () => {
-                        try { setNegotiating((await orderService.getById(o.id)).data.data); }
-                        catch { /* Global interceptor reports read failures. */ }
+                        try {
+                          const { data } = await orderService.getById(o.id);
+                          if (user?.tenant_id && isCurrentOrder(o.id) && canRead() && data.data?.id === o.id &&
+                              data.data.wholesaler_id === user.tenant_id) setNegotiating(data.data);
+                        } catch { /* Global interceptor reports read failures. */ }
                       }}>Negotiated prices</button>}
-                      {o.status === 'draft' && hasCreatePermission && hasUpdatePermission && <Link
+                      {!confirmation[o.id]?.phase && o.status === 'draft' && hasCreatePermission && hasUpdatePermission && <Link
                         className="text-amber-700" to={`/orders/create?replace=${o.id}&retailer=${o.retailer_id}`}>
                         Review quote / replace draft
                       </Link>}
                       {canConfirm(o.status) && (
                         <button
                           onClick={() => handleConfirm(o.id)}
-                          disabled={!!actionLoading || !hasConfirmPermission || !!confirmation[o.id]}
+                          disabled={!!actionLoading || !hasConfirmPermission || !!confirmation[o.id]?.phase}
                           title={!hasConfirmPermission ? "Permission Denied" : undefined}
                           className="text-blue-600 hover:text-blue-900 disabled:opacity-50 disabled:cursor-not-allowed"
                         >
@@ -616,7 +641,7 @@ function SessionOrders({ generation }: { generation: number }) {
                       {isOrderListPaymentActionVisible(o.status) && (
                         <button
                           onClick={() => handleOpenPayModal(o)}
-                          disabled={!hasPayPermission}
+                          disabled={!hasPayPermission || !!confirmation[o.id]?.phase}
                           title={!hasPayPermission ? "Permission Denied" : "Record Payment"}
                           className="text-green-600 hover:text-green-900 disabled:opacity-50 disabled:cursor-not-allowed"
                         >
@@ -627,7 +652,8 @@ function SessionOrders({ generation }: { generation: number }) {
                         <span className="text-sm text-gray-500">Fulfillment is available once the order is marked Paid.</span>}
                       {hasShipPermission && ['confirmed', 'partially_paid', 'paid'].includes(o.status) && (
                         <button type="button" className="text-primary-700"
-                          onClick={() => setPicking({ id: o.id, generation: useAuthStore.getState().sessionGeneration })}>
+                          disabled={!!confirmation[o.id]?.phase}
+                          onClick={() => canWrite(o.id) && setPicking({ id: o.id, generation })}>
                           Pick sealed cases
                         </button>
                       )}
@@ -635,8 +661,8 @@ function SessionOrders({ generation }: { generation: number }) {
                         <span className="text-sm text-gray-500">Ask someone with fulfillment access to ship this order.</span>}
                       {canFulfill(o.status) && (
                         <button
-                          onClick={() => setFulfillment({ id: o.id, generation: useAuthStore.getState().sessionGeneration })}
-                          disabled={!!actionLoading || !hasShipPermission}
+                          onClick={() => canWrite(o.id) && setFulfillment({ id: o.id, generation })}
+                          disabled={!!actionLoading || !hasShipPermission || !!confirmation[o.id]?.phase}
                           title={!hasShipPermission ? 'Your role cannot fulfill orders' : undefined}
                           className="text-emerald-600 hover:text-emerald-900 disabled:opacity-50 disabled:cursor-not-allowed"
                         >
@@ -646,7 +672,7 @@ function SessionOrders({ generation }: { generation: number }) {
                       {canCancelOrder(o.status) && (
                         <button
                           onClick={() => handleCancel(o.id)}
-                          disabled={!!actionLoading || !hasCancelPermission || confirmation[o.id] === 'sending'}
+                          disabled={!!actionLoading || !hasCancelPermission || !!confirmation[o.id]?.phase}
                           title={!hasCancelPermission ? "Permission Denied" : undefined}
                           className="text-red-600 hover:text-red-900 disabled:opacity-50 disabled:cursor-not-allowed"
                         >
@@ -656,7 +682,7 @@ function SessionOrders({ generation }: { generation: number }) {
                       {canReturn(o.status) && (
                         <button
                           onClick={() => handleReturn(o.id)}
-                          disabled={!!actionLoading || !hasReturnPermission}
+                          disabled={!!actionLoading || !hasReturnPermission || !!confirmation[o.id]?.phase}
                           title={!hasReturnPermission ? "Permission Denied" : undefined}
                           className="text-amber-600 hover:text-amber-900 disabled:opacity-50 disabled:cursor-not-allowed"
                         >
@@ -691,10 +717,10 @@ function SessionOrders({ generation }: { generation: number }) {
         </div>
       )}
 
-      {picking && picking.generation === useAuthStore.getState().sessionGeneration && hasShipPermission && (
+      {picking && !confirmation[picking.id]?.phase && picking.generation === useAuthStore.getState().sessionGeneration && hasShipPermission && (
         <PackSplitModal key={picking.id} orderId={picking.id} onClose={() => setPicking(null)} />
       )}
-      {fulfillment && <Modal open onClose={() => setFulfillment(null)} title="Fulfill order">
+      {fulfillment && !confirmation[fulfillment.id]?.phase && <Modal open onClose={() => setFulfillment(null)} title="Fulfill order">
         <p>Fulfilling order #{fulfillment.id.slice(0, 8)} deducts its items from inventory.</p>
         <div className="mt-4 flex justify-end gap-2">
           <button type="button" className="btn-secondary" onClick={() => setFulfillment(null)}>Keep order unchanged</button>
@@ -703,10 +729,10 @@ function SessionOrders({ generation }: { generation: number }) {
         </div>
       </Modal>}
       {/* Phase 5: Payment recording modal */}
-      {negotiating && <Modal open onClose={() => setNegotiating(null)} title={`Negotiated prices - ${negotiating.id.slice(0, 8)}`}>
-        <OrderNegotiationPanel key={negotiating.id} orderId={negotiating.id} items={negotiating.items} currency={negotiating.currency} draft={negotiating.status === 'draft'} />
+      {negotiating && hasNegotiationPermission && <Modal open onClose={() => setNegotiating(null)} title={`Negotiated prices - ${negotiating.id.slice(0, 8)}`}>
+        <OrderNegotiationPanel key={negotiating.id} orderId={negotiating.id} items={negotiating.items} currency={negotiating.currency} draft={!confirmation[negotiating.id]?.phase && negotiating.status === 'draft'} />
       </Modal>}
-      {payModalOrder && (
+      {payModalOrder && !confirmation[payModalOrder.id]?.phase && (
         <PaymentRecordModal
           open={!!payModalOrder}
           onClose={() => {

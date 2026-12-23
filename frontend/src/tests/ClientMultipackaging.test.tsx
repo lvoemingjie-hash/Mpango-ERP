@@ -22,6 +22,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { api } from '@/services/api';
 import { ProductListPage } from '@/pages/client/ProductListPage';
 import { ProductDetailPage } from '@/pages/client/ProductDetailPage';
+import { VerifiedOrderPortal } from './fixtures/VerifiedOrderPortal';
 import { CreateOrderPage } from '@/pages/client/CreateOrderPage';
 import { useAuthStore } from '@/stores/authStore';
 
@@ -180,7 +181,9 @@ describe('R1 product-level multipackaging UX', () => {
       <MemoryRouter initialEntries={['/client/products/juice-detail']}>
         <Routes>
           <Route path="/client/products/:productId" element={<ProductDetailPage />} />
+          <Route element={<VerifiedOrderPortal />}>
           <Route path="/client/orders/new" element={<CreateOrderPage />} />
+        </Route>
         </Routes>
       </MemoryRouter>
     );

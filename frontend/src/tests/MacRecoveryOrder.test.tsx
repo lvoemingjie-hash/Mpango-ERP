@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { VerifiedOrderPortal } from './fixtures/VerifiedOrderPortal';
 import { CreateOrderPage } from '@/pages/client/CreateOrderPage';
 import { clientOrderService } from '@/services/clientOrderService';
 import { useAuthStore } from '@/stores/authStore';
@@ -11,7 +12,9 @@ const quote = { quote_token: 'synthetic-unusable-quote', currency: 'KES', countr
 function page(replace = false) {
   return render(<MemoryRouter initialEntries={[{ pathname: '/client/orders/new', search: replace ? '?replace=old-draft' : '', state: { items: [
     { sellable_unit_id: 'unit-one', sku_code: 'ONE', name: 'Synthetic juice', quantity: 1, unit: 'bottle', package_quantity: 1 },
-  ] } }]}><Routes><Route path="/client/orders/new" element={<CreateOrderPage />} /><Route path="/client/orders/:id" element={<p>Recovered draft</p>} /></Routes></MemoryRouter>);
+  ] } }]}><Routes><Route element={<VerifiedOrderPortal />}>
+          <Route path="/client/orders/new" element={<CreateOrderPage />} />
+        </Route><Route path="/client/orders/:id" element={<p>Recovered draft</p>} /></Routes></MemoryRouter>);
 }
 beforeEach(() => {
   vi.resetAllMocks(); sessionStorage.clear(); localStorage.clear();
@@ -99,7 +102,11 @@ describe('Mac order recovery boundaries', () => {
   });
   it.each([401, 403])('keeps the original after current authentication rejects %s, with no success', async status => {
     vi.mocked(clientOrderService.create).mockRejectedValue({ response: { status } });
-    page(); await accept(); await screen.findByText(/This session cannot recover/);
+    const first = page(); await accept(); await screen.findByText(/This session cannot recover/);
+    expect(screen.queryByText('Retry same accepted submission')).toBeNull();
+    expect(clientOrderService.create).toHaveBeenCalledTimes(1);
+    // A separate verified visit to the same binding is required before retry.
+    first.unmount(); page();
     fireEvent.click(screen.getByText('Retry same accepted submission'));
     await waitFor(() => expect(clientOrderService.create).toHaveBeenCalledTimes(2));
     expect(vi.mocked(clientOrderService.create).mock.calls[1]).toEqual(vi.mocked(clientOrderService.create).mock.calls[0]);

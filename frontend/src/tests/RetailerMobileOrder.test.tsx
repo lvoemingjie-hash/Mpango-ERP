@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { VerifiedOrderPortal } from './fixtures/VerifiedOrderPortal';
 import { CreateOrderPage } from '@/pages/client/CreateOrderPage';
 import { useAuthStore } from '@/stores/authStore';
 import { clientProductService } from '@/services/clientProductService';
@@ -41,7 +42,9 @@ function page(initialItems = false) {
       quantity: 1, price: '25.50', currency: 'KES', unit: 'bottle', package_quantity: 1 }],
   } : null }]}>
     <Routes>
-      <Route path="/client/orders/new" element={<CreateOrderPage />} />
+      <Route element={<VerifiedOrderPortal />}>
+          <Route path="/client/orders/new" element={<CreateOrderPage />} />
+        </Route>
       <Route path="/client/orders/created" element={<p>Created order</p>} />
     </Routes>
   </MemoryRouter>);

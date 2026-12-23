@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { VerifiedOrderPortal } from './fixtures/VerifiedOrderPortal';
 import { CreateOrderPage } from '@/pages/client/CreateOrderPage';
 import { clientOrderService } from '@/services/clientOrderService';
 import { useAuthStore } from '@/stores/authStore';
@@ -24,11 +25,14 @@ const actor = { id: 'user-A', tenant_id: 'tenant-A', tenant_schema: 't_a', full_
   roles: ['retailer_operator'], permissions: ['client:orders:create','client:orders:read'] };
 function entry() {
   return { version: 1 as const, scope: operationScope('create', 'new')!, kind: 'create' as const, key: crypto.randomUUID(),
+    relationship: { retailer: 'fixture-retailer', binding: 'fixture-binding' },
     body: { quote_token: quote.quote_token, items: [...items].reverse(), notes: 'keep' }, quote };
 }
 const page = (search = '') => render(<MemoryRouter initialEntries={[{ pathname: '/client/orders/new', search,
   state: { items: items.map(item => ({ ...item, name: 'Boxes' })) } }]}>
-  <Routes><Route path="/client/orders/new" element={<CreateOrderPage />} />
+  <Routes><Route element={<VerifiedOrderPortal />}>
+          <Route path="/client/orders/new" element={<CreateOrderPage />} />
+        </Route>
     <Route path="/client/orders/:id" element={<p>Current order</p>} /></Routes></MemoryRouter>);
 const retry = 'Retry same accepted submission';
 async function consent(replace = false) {
@@ -145,7 +149,7 @@ describe('retail create consent', () => {
     const scopeB = operationScope('replace', 'draft-B')!;
     const legacy = { quote_token: 's1.example.invalid', currency: quote.currency, country: quote.country,
       expires_at: quote.expires_at, lines: quote.lines, total: quote.total };
-    const record = { ...op, kind: 'replace' as const, scope: scopeA, quote: legacy, body: { ...op.body, quote_token: legacy.quote_token } };
+    const record = { version: op.version, key: op.key, kind: 'replace' as const, scope: scopeA, quote: legacy, body: { ...op.body, quote_token: legacy.quote_token } };
     savePending(record);
     expect(readPending(scopeA, 'replace').value).toEqual(record);
     expect(readPending(scopeB, 'replace').value).toBeNull();

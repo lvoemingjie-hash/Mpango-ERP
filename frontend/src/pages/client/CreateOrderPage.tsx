@@ -1,5 +1,5 @@
-import { useState, useEffect, useRef } from 'react';
-import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { useState, useEffect, useLayoutEffect, useRef } from 'react';
+import { Link, useLocation, useNavigate, useOutletContext, useSearchParams } from 'react-router-dom';
 import { ArrowLeftIcon, TrashIcon, PlusIcon, ShoppingBagIcon } from '@heroicons/react/24/outline';
 import { ProductImage } from '@/components/catalog/ProductImage';
 import { OrderProductPicker } from '@/components/catalog/OrderProductPicker';
@@ -10,6 +10,9 @@ import { useAuthStore } from '@/stores/authStore';
 import { operationScope, ownsOperation, readPending, savePending, clearPending } from '@/utils/pendingClientOperation';
 import type { PendingOperation } from '@/utils/pendingClientOperation';
 import type { ClientProduct, ClientSellableUnit, CreateOrderItem } from '@/types/client';
+import type { ClientPortalContext } from '@/types/partyContext';
+
+type OrderAccess = { identity: ClientPortalContext; deny: () => void };
 
 interface OrderLineItem {
   sellable_unit_id: string;
@@ -25,6 +28,7 @@ interface OrderLineItem {
 
 export function CreateOrderPage() {
   const auth = useAuthStore();
+  const access = useOutletContext<OrderAccess | null>();
   const [params] = useSearchParams();
   const targets = params.getAll('replace');
   if (targets.length > 1 || (targets.length === 1 && !targets[0].trim())) {
@@ -32,10 +36,18 @@ export function CreateOrderPage() {
   }
   const replacing = params.get('replace');
   const scope = operationScope(replacing ? 'replace' : 'create', replacing || 'new');
-  return <OrderEditor key={`${scope}:${auth.sessionGeneration}`} scope={scope} generation={auth.sessionGeneration} />;
+  const identity = access?.identity;
+  const portal = auth.retailerPortalCode || auth.tenantCode;
+  if (!replacing && (!identity || !auth.accessToken || identity.context.user_id !== auth.user?.id
+      || identity.context.tenant_id !== auth.user.tenant_id || identity.supplier.id !== auth.user.tenant_id
+      || identity.supplier.code !== portal || identity.binding.status !== 'active')) {
+    return <p>This session cannot recover an order yet. Refresh business identity to verify access.</p>;
+  }
+  const editorKey = JSON.stringify([scope, auth.sessionGeneration, identity?.retailer.id, identity?.binding.id]);
+  return <OrderEditor key={editorKey} scope={scope} generation={auth.sessionGeneration} access={replacing ? null : access} />;
 }
 
-function OrderEditor({ scope, generation }: { scope: string | null; generation: number }) {
+function OrderEditor({ scope, generation, access }: { scope: string | null; generation: number; access: OrderAccess | null }) {
   const location = useLocation();
   const navigate = useNavigate();
   const [params] = useSearchParams();
@@ -46,7 +58,7 @@ function OrderEditor({ scope, generation }: { scope: string | null; generation: 
     : { value: null, error: 'Reopen the order page to check your access.' });
   const original = useRef<PendingOperation | null>(retained.value);
   const mounted = useRef(true);
-  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  useLayoutEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const owns = () => mounted.current && ownsOperation(kind, replacing || 'new', scope, generation);
   const [items, setItems] = useState<OrderLineItem[]>(() => {
     const saved = retained.value;
@@ -116,6 +128,18 @@ function OrderEditor({ scope, generation }: { scope: string | null; generation: 
     <p role="alert">You no longer have access to submit orders here.</p>
     {editorLocked && <button disabled type="button">Retry same accepted submission</button>}
   </section>;
+
+  if (kind === 'create' && retained.error) return <section>
+    <p role="alert">{retained.error}</p>
+    <button disabled type="button">Review server quote</button>
+  </section>;
+
+  // Never infer a historical binding from the account, quote or today's portal.
+  if (kind === 'create' && retained.value && (retained.value.kind !== 'create'
+      || !retained.value.relationship || retained.value.relationship.binding !== access?.identity.binding.id
+      || retained.value.relationship.retailer !== access.identity.retailer.id)) {
+    return <p role="alert">The original business relationship could not be verified. Check Orders or contact support.</p>;
+  }
 
   if (createdId) return <section className="rounded-xl border bg-white p-4 space-y-3">
     <h1 className="text-lg font-semibold">Draft created</h1>
@@ -208,6 +232,7 @@ function OrderEditor({ scope, generation }: { scope: string | null; generation: 
         }
         if (!scope || retained.error) throw new Error('Retention unavailable');
         const value: PendingOperation = { version: 1, scope, kind, key: pending.key, quote: pending.quote,
+          ...(access && { relationship: { retailer: access.identity.retailer.id, binding: access.identity.binding.id } }),
           body: { items: orderItems, ...(notes ? { notes } : {}), quote_token: pending.quote.quote_token } };
         savePending(value);
         original.current = JSON.parse(JSON.stringify(value)) as PendingOperation;
@@ -229,7 +254,11 @@ function OrderEditor({ scope, generation }: { scope: string | null; generation: 
         const data = saved.body;
         const result = replacing
           ? await clientOrderService.replaceDraft(replacing, data, key)
-          : await clientOrderService.create(data, key);
+          : await clientOrderService.create(data, key).catch((error: unknown) => {
+            const status = (error as { response?: { status?: number } })?.response?.status;
+            if (status === 401 || status === 403) access?.deny();
+            throw error;
+          });
         if (!owns()) throw new Error('Session changed');
         if (typeof result.data.data.id !== 'string' || !result.data.data.id.trim()) throw new Error('Result unavailable');
         confirmedId.current = result.data.data.id;

@@ -1,5 +1,5 @@
-import { Outlet, Link, useLocation, useNavigate } from 'react-router-dom';
-import { useEffect, useRef, useState } from 'react';
+import { Outlet, Link, useLocation, useMatch, useNavigate } from 'react-router-dom';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   ShoppingBagIcon,
   ClipboardDocumentListIcon,
@@ -37,10 +37,25 @@ function CurrentClientLayout({ scope }: { scope: string }) {
   const portal = useAuthStore(s => s.retailerPortalCode || s.tenantCode);
   const mounted = useRef(false);
   const attempt = useRef(0);
+  // A previous page's successful header lookup cannot unlock a new visit.
+  const newOrder = Boolean(useMatch('/client/orders/new')) && !new URLSearchParams(location.search).has('replace');
+  const entry = newOrder ? location.key : null;
+  const currentEntry = useRef(entry);
+  const [visit, setVisit] = useState(entry);
   const [revision, setRevision] = useState(0);
   const [identity, setIdentity] = useState<ClientPortalContext | null>(null);
   const [loading, setLoading] = useState(true);
   const [unavailable, setUnavailable] = useState(false);
+  useLayoutEffect(() => {
+    currentEntry.current = entry;
+    if (entry !== null && entry !== visit) {
+      ++attempt.current;
+      setIdentity(null);
+      setRevision(v => v + 1);
+    }
+    setVisit(entry);
+  }, [entry, visit]);
+
   useEffect(() => {
     mounted.current = true;
     const sequence = ++attempt.current;
@@ -71,6 +86,19 @@ function CurrentClientLayout({ scope }: { scope: string }) {
     })();
     return () => { mounted.current = false; request.abort(); };
   }, [scope, revision]);
+
+  const orderAccess = newOrder && visit === entry && !loading && identity ? {
+    identity,
+    deny() {
+      // A check started before a POST refusal cannot clear that refusal,
+      // even if the editor was unmounted while the check was in flight.
+      if (!mounted.current || currentEntry.current !== entry || scope !== portalScope(useAuthStore.getState())) return;
+      ++attempt.current;
+      setIdentity(null);
+      setLoading(false);
+      setUnavailable(true);
+    },
+  } : null;
 
   const handleLogout = () => {
     logout();
@@ -109,13 +137,16 @@ function CurrentClientLayout({ scope }: { scope: string }) {
             <p className="break-all">Active binding: {identity.binding.id} · Observed at: {identity.observed_at}</p>
           </>}
           <p>Saved portal hint: {portal || 'not available'} · Signed in as {user?.full_name || user?.email || 'identity unavailable'}</p>
-          <button onClick={() => setRevision(v => v + 1)} disabled={loading} className="underline">Refresh business identity</button>
+          <button onClick={() => {
+            if (newOrder) setIdentity(null);
+            setRevision(v => v + 1);
+          }} disabled={loading} className="underline">Refresh business identity</button>
         </section>
       </header>
 
       {/* Content */}
       <main className="mx-auto w-full max-w-lg flex-1 px-4 py-4">
-        <Outlet />
+        <Outlet context={orderAccess} />
       </main>
 
       {/* Bottom Navigation — mobile-friendly */}

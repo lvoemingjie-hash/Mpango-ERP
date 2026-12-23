@@ -8,15 +8,16 @@ import type { ServerQuote } from '@/types/pricing';
 export type OperationKind = 'create' | 'replace' | 'declare';
 export type DeclarationBody = { declared_amount: string; method: 'cash' | 'transfer'; transfer_reference?: string | null };
 export type PendingOperation =
-  | { version: 1; scope: string; kind: 'create' | 'replace'; key: string; body: CreateOrderRequest; quote: ServerQuote }
+  | { version: 1; scope: string; kind: 'create' | 'replace'; key: string; body: CreateOrderRequest; quote: ServerQuote;
+      relationship?: { retailer: string; binding: string } }
   | { version: 1; scope: string; kind: 'declare'; key: string; body: DeclarationBody; currency: 'KES' | 'UGX' | null };
 
 export function operationScope(kind: OperationKind, target: string): string | null {
   const { accessToken, user, retailerPortalCode, tenantCode } = useAuthStore.getState();
   const portal = retailerPortalCode || tenantCode;
   if (!accessToken || !user?.id || !user.tenant_id || !user.tenant_schema || !portal || !target) return null;
-  // The current DTO has no retailer binding id. Account + tenant + supplier
-  // portal is the available context; the backend resolves its live binding.
+  // Keep the original storage slot so a missing or changed relationship
+  // cannot make a retained create look like an empty slot.
   return JSON.stringify([user.id, user.tenant_id, user.tenant_schema, portal, kind, target]);
 }
 export function ownsOperation(kind: OperationKind, target: string, scope: string | null, generation: number): boolean {
@@ -93,7 +94,13 @@ function valid(v: unknown, scope: string, kind: OperationKind): v is PendingOper
     && keys(b, ['declared_amount','method','transfer_reference']) && decimal(b.declared_amount)
     && (b.method === 'cash' || b.method === 'transfer')
     && (b.transfer_reference === undefined || b.transfer_reference === null || typeof b.transfer_reference === 'string');
-  return keys(v, ['version','scope','kind','key','body','quote']) && validQuote(v.quote, kind)
+  const allowed = ['version','scope','kind','key','body','quote'];
+  if (kind === 'create' && 'relationship' in v) {
+    const r = v.relationship;
+    if (!object(r) || !keys(r, ['retailer','binding']) || !text(r.retailer) || !text(r.binding)) return false;
+    allowed.push('relationship');
+  }
+  return keys(v, allowed) && validQuote(v.quote, kind)
     && keys(b, ['items','notes','quote_token']) && b.quote_token === v.quote.quote_token
     && (b.notes === undefined || typeof b.notes === 'string') && Array.isArray(b.items) && b.items.length > 0
     && b.items.every(i => object(i) && keys(i, ['sellable_unit_id','sku_code','quantity'])

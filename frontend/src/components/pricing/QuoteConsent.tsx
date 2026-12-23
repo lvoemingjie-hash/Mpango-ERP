@@ -62,7 +62,9 @@ export function QuoteConsent({ intent, disabled, replacing, preview, submit,
       try { accepted.persist?.({ quote: accepted.quote, key: accepted.key }); }
       catch {
         sending.current = false;
-        setMessage('Unable to retain this accepted request. Reopen this tab to check recovery before submitting.');
+        setMessage(canSubmit && !replacing
+          ? 'Unable to retain this request. This attempt was not sent. Check Orders for any earlier submission before continuing.'
+          : 'Unable to retain this accepted request. Reopen this tab to check recovery before submitting.');
         return;
       }
       pending.current = accepted;
@@ -85,6 +87,9 @@ export function QuoteConsent({ intent, disabled, replacing, preview, submit,
       } else if (canSubmit && (response?.status === 401 || response?.status === 403)) {
         setUnknown(true);
         setMessage('This session cannot recover the original order. Check your access with your supplier.');
+      } else if (canSubmit && !replacing && response?.data?.code === 'ORDER_CREATE_IDEMPOTENCY_CONFLICT') {
+        setUnknown(true);
+        setMessage('This request conflicts with an earlier submission. Check Orders before continuing.');
       } else if (!response || (response.status || 0) >= 500 || response.status === 408 || response.status === 429) {
         setUnknown(true);
         setMessage('Result unknown. Retry the SAME accepted order; do not create a second order.');

@@ -26,6 +26,10 @@ interface OrderLineItem {
 export function CreateOrderPage() {
   const auth = useAuthStore();
   const [params] = useSearchParams();
+  const targets = params.getAll('replace');
+  if (targets.length > 1 || (targets.length === 1 && !targets[0].trim())) {
+    return <p role="alert">Open the original draft to review its replacement.</p>;
+  }
   const replacing = params.get('replace');
   const scope = operationScope(replacing ? 'replace' : 'create', replacing || 'new');
   return <OrderEditor key={`${scope}:${auth.sessionGeneration}`} scope={scope} generation={auth.sessionGeneration} />;
@@ -37,7 +41,9 @@ function OrderEditor({ scope, generation }: { scope: string | null; generation: 
   const [params] = useSearchParams();
   const replacing = params.get('replace');
   const kind = replacing ? 'replace' : 'create';
-  const [retained] = useState(() => readPending(scope, kind));
+  const authorized = ownsOperation(kind, replacing || 'new', scope, generation);
+  const [retained] = useState(() => authorized ? readPending(scope, kind)
+    : { value: null, error: 'Reopen the order page to check your access.' });
   const original = useRef<PendingOperation | null>(retained.value);
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
@@ -104,6 +110,12 @@ function OrderEditor({ scope, generation }: { scope: string | null; generation: 
   const orderItems: CreateOrderItem[] = items.map(item => ({
     sellable_unit_id: item.sellable_unit_id, sku_code: item.sku_code, quantity: item.quantity,
   }));
+
+  // Permission changes can occur without a new session generation.
+  if (!authorized) return <section>
+    <p role="alert">You no longer have access to submit orders here.</p>
+    {editorLocked && <button disabled type="button">Retry same accepted submission</button>}
+  </section>;
 
   if (createdId) return <section className="rounded-xl border bg-white p-4 space-y-3">
     <h1 className="text-lg font-semibold">Draft created</h1>
@@ -208,7 +220,12 @@ function OrderEditor({ scope, generation }: { scope: string | null; generation: 
         const saved = original.current;
         if (!saved || saved.kind === 'declare' || saved.key !== key || saved.quote.quote_token !== quote.quote_token) throw new Error('Original request unavailable');
         // Re-check persistence immediately before every write, including recovery.
-        savePending(saved);
+        if (saved.kind === 'create') {
+          const current = readPending(scope, 'create');
+          if (current.error || JSON.stringify(current.value) !== JSON.stringify(saved)) throw new Error('Original request unavailable');
+        } else {
+          savePending(saved);
+        }
         const data = saved.body;
         const result = replacing
           ? await clientOrderService.replaceDraft(replacing, data, key)

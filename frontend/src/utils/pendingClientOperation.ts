@@ -31,17 +31,60 @@ const keys = (v: Record<string, unknown>, allowed: string[]) => Object.keys(v).e
 const decimal = (v: unknown): v is string => typeof v === 'string' && /^\d+(\.\d+)?$/.test(v);
 const uuid = (v: unknown): v is string => typeof v === 'string' && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(v);
 const currency = (v: unknown) => v === 'KES' || v === 'UGX';
-function validQuote(v: unknown): v is ServerQuote {
-  return object(v) && keys(v, ['quote_token','currency','country','total','expires_at','lines'])
-    && text(v.quote_token) && ((v.currency === 'KES' && v.country === 'KE') || (v.currency === 'UGX' && v.country === 'UG'))
-    && decimal(v.total) && typeof v.expires_at === 'number' && Number.isFinite(v.expires_at)
+const originalFields = ['quote_token', 'currency', 'country', 'total', 'expires_at', 'lines'];
+const createFields = [...originalFields, 'signature_version', 'intent', 'reconsent_reason'];
+const explicitSources = ['BASE_PRICE', 'RETAILER_OVERRIDE'];
+const packSources = [...explicitSources, 'DERIVED_BASE_CASE', 'DERIVED_RETAILER_CASE'];
+const reviewReasons = ['QUOTE_EXPIRED', 'PACKAGING_TERMS_CHANGED', 'ITEMS_OR_PRICES_CHANGED', 'QUOTE_TERMS_CHANGED'];
+
+function validQuote(v: unknown, kind: 'create' | 'replace'): v is ServerQuote {
+  if (!object(v) || !text(v.quote_token) || v.quote_token.length > 100000) return false;
+  // The server verifies the signature. Here only check the envelope and purpose.
+  if (keys(v, originalFields)) {
+    // Original records have no projection metadata. Do not strip a newer
+    // projection or interpret a versioned pack token as a legacy ordinary one.
+    if (/^[a-z]+[0-9]+\./i.test(v.quote_token) && !/^s1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(v.quote_token)) return false;
+  } else {
+    if (kind !== 'create' || !keys(v, createFields) || v.intent !== 'create'
+        || (v.signature_version !== 'S1' && v.signature_version !== 'P2')
+        || !v.quote_token.startsWith(v.signature_version.toLowerCase() + '.')
+        || !/^(s1|p2)\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(v.quote_token)
+        || !(v.reconsent_reason === null || (text(v.reconsent_reason) && reviewReasons.includes(v.reconsent_reason)))) return false;
+  }
+  const sources = v.signature_version === 'P2' ? packSources : explicitSources;
+  return ((v.currency === 'KES' && v.country === 'KE') || (v.currency === 'UGX' && v.country === 'UG'))
+    && decimal(v.total) && typeof v.expires_at === 'number' && Number.isSafeInteger(v.expires_at) && v.expires_at > 0
     && Array.isArray(v.lines) && v.lines.length > 0 && v.lines.every(l => object(l)
       && keys(l, ['sku_id','sku_code','product_name','quantity','unit','package_quantity','display_label','unit_price','subtotal','revision','source'])
-      && ['sku_id','sku_code','product_name','unit','display_label','source'].every(k => text(l[k]))
+      && ['sku_id','sku_code','product_name','unit','display_label'].every(k => text(l[k]))
+      && text(l.source) && sources.includes(l.source)
       && typeof l.quantity === 'number' && Number.isSafeInteger(l.quantity) && l.quantity > 0
-      && decimal(l.package_quantity) && decimal(l.unit_price) && decimal(l.subtotal)
+      && decimal(l.package_quantity) && /[1-9]/.test(l.package_quantity) && decimal(l.unit_price) && decimal(l.subtotal)
       && typeof l.revision === 'number' && Number.isSafeInteger(l.revision) && l.revision >= 0);
 }
+
+// Compare the persisted request with the accepted projection by SKU, not
+// position. The server may sort lines differently from the selection.
+function matchesCreate(quote: ServerQuote, items: unknown[]): boolean {
+  if (items.length !== quote.lines.length) return false;
+  const remaining = new Map(quote.lines.map(line => [line.sku_id, line]));
+  if (remaining.size !== items.length) return false;
+  const amount = quote.currency === 'KES' ? /^\d{1,10}\.\d{2}$/ : /^\d{1,10}$/;
+  if (!amount.test(quote.total)) return false;
+  let total = 0n;
+  for (const item of items) {
+    if (!object(item) || !text(item.sellable_unit_id)) return false;
+    const line = remaining.get(item.sellable_unit_id);
+    if (!line || line.quantity !== item.quantity || (item.sku_code !== undefined && line.sku_code !== item.sku_code)
+        || !amount.test(line.unit_price) || !amount.test(line.subtotal)) return false;
+    remaining.delete(line.sku_id);
+    const subtotal = BigInt(line.subtotal.replace('.', ''));
+    if (subtotal <= 0n || BigInt(line.unit_price.replace('.', '')) * BigInt(line.quantity) !== subtotal) return false;
+    total += subtotal;
+  }
+  return total === BigInt(quote.total.replace('.', ''));
+}
+
 function valid(v: unknown, scope: string, kind: OperationKind): v is PendingOperation {
   if (!object(v) || v.version !== 1 || v.scope !== scope || v.kind !== kind || !uuid(v.key) || !object(v.body)) return false;
   const b = v.body;
@@ -50,12 +93,13 @@ function valid(v: unknown, scope: string, kind: OperationKind): v is PendingOper
     && keys(b, ['declared_amount','method','transfer_reference']) && decimal(b.declared_amount)
     && (b.method === 'cash' || b.method === 'transfer')
     && (b.transfer_reference === undefined || b.transfer_reference === null || typeof b.transfer_reference === 'string');
-  return keys(v, ['version','scope','kind','key','body','quote']) && validQuote(v.quote)
+  return keys(v, ['version','scope','kind','key','body','quote']) && validQuote(v.quote, kind)
     && keys(b, ['items','notes','quote_token']) && b.quote_token === v.quote.quote_token
     && (b.notes === undefined || typeof b.notes === 'string') && Array.isArray(b.items) && b.items.length > 0
     && b.items.every(i => object(i) && keys(i, ['sellable_unit_id','sku_code','quantity'])
       && text(i.sellable_unit_id) && (i.sku_code === undefined || text(i.sku_code))
-      && typeof i.quantity === 'number' && Number.isSafeInteger(i.quantity) && i.quantity > 0);
+      && typeof i.quantity === 'number' && Number.isSafeInteger(i.quantity) && i.quantity > 0)
+    && (kind !== 'create' || matchesCreate(v.quote, b.items));
 }
 export const retentionError = 'The original request cannot be safely retained or read in this browser. Do not submit another copy. Reopen this tab or contact support to check the result.';
 export function readPending(scope: string | null, kind: OperationKind): { value: PendingOperation | null; error: string } {

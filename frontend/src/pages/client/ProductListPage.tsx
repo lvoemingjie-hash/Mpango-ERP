@@ -1,3 +1,4 @@
+import { referenceNote, useCatalogScope } from '@/utils/catalogReference';
 import { formatMoney } from '@/utils/printFormat';
 import { useEffect, useState, useRef } from 'react';
 import { Link } from 'react-router-dom';
@@ -21,6 +22,10 @@ const STOCK_BADGE: Record<string, { label: string; className: string }> = {
  * container — never as independent SKU cards.
  */
 export function ProductListPage() {
+  return <CatalogList key={useCatalogScope()} />;
+}
+
+function CatalogList() {
   const [products, setProducts] = useState<ClientProduct[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -137,7 +142,8 @@ export function ProductListPage() {
                         className="flex flex-wrap items-start justify-between gap-1 border-t border-gray-100 py-1 text-xs text-gray-500"
                       >
                         <span className="break-words">{unit.package_quantity} × {unit.unit}<span className="block break-all text-gray-400">{unit.sku_code}</span></span>
-                        <span className="break-words">{unit.price != null ? formatMoney(unit.price, unit.currency) : 'Price unavailable'} · {unit.can_order ? 'Available to order' : 'Unavailable'}</span>
+                        <span className="break-words">{unit.price != null ? formatMoney(unit.price, unit.currency) : 'Price unavailable'} · {unit.can_order ? 'Available to order' : 'Unavailable'}
+                          <span className="block">{referenceNote(unit)}</span></span>
                       </li>
                     ))}
                   </ul>

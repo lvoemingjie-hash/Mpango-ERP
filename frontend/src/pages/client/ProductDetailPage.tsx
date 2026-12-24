@@ -1,3 +1,4 @@
+import { referenceNote, useCatalogScope } from '@/utils/catalogReference';
 import { formatMoney } from '@/utils/printFormat';
 import { useEffect, useState, useCallback } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
@@ -24,7 +25,13 @@ const STOCK_BADGE: Record<string, { label: string; className: string }> = {
  */
 export function ProductDetailPage() {
   const { productId } = useParams<{ productId: string }>();
+  const scope = useCatalogScope();
+  return <CatalogDetail key={scope + productId} productId={productId} />;
+}
+
+function CatalogDetail({ productId }: { productId?: string }) {
   const navigate = useNavigate();
+  const catalogScope = useCatalogScope();
   const [product, setProduct] = useState<ClientProductDetail | null>(null);
   const [selectedUnit, setSelectedUnit] = useState<ClientSellableUnit | null>(null);
   const [loading, setLoading] = useState(true);
@@ -40,7 +47,7 @@ export function ProductDetailPage() {
       const detail: ClientProductDetail = res.data.data;
       setProduct(detail);
       // Deterministic default: first unit in the backend's stable order.
-      setSelectedUnit(detail.units[0] ?? null);
+      setSelectedUnit(detail.units.find(unit => unit.unorderable_reason !== 'BOTTLE_SALE_DISABLED') ?? null);
     } catch {
       setError('Product not found or unavailable.');
     } finally {
@@ -53,9 +60,10 @@ export function ProductDetailPage() {
   }, [load]);
 
   const handleAddToOrder = () => {
-    if (!product || !selectedUnit) return;
+    if (!product || !selectedUnit?.can_order) return;
     navigate('/client/orders/new', {
       state: {
+        catalogScope,
         items: [{
           sellable_unit_id: selectedUnit.sellable_unit_id,
           sku_code: selectedUnit.sku_code,
@@ -152,6 +160,7 @@ export function ProductDetailPage() {
               key={unit.sellable_unit_id}
               type="button"
               role="radio"
+              disabled={unit.unorderable_reason === 'BOTTLE_SALE_DISABLED'}
               aria-checked={selectedUnit?.sellable_unit_id === unit.sellable_unit_id}
               data-sellable-unit-id={unit.sellable_unit_id}
               onClick={() => {
@@ -169,7 +178,8 @@ export function ProductDetailPage() {
                 {unit.package_quantity} × {unit.unit}
               </span>
               <span className="block text-xs text-gray-500">
-                {unit.price !== null ? formatMoney(unit.price, unit.currency) : 'Contact Supplier'}
+                {unit.price !== null ? formatMoney(unit.price, unit.currency) : 'Price unavailable'}
+                <span className="block text-xs">{referenceNote(unit)}</span>
               </span>
             </button>
           ))}
@@ -182,7 +192,7 @@ export function ProductDetailPage() {
           data-testid="selected-unit-stock"
           className={`inline-flex items-center rounded-full px-2.5 py-1 text-xs font-medium ${unitBadge.className}`}
         >
-          {unitBadge.label}
+          {selectedUnit?.available_after_opening_case ? 'Available after case opening' : unitBadge.label}
         </span>
         {product.category && (
           <span className="inline-flex items-center rounded-full bg-gray-100 px-2.5 py-1 text-xs font-medium text-gray-600">
@@ -255,7 +265,7 @@ export function ProductDetailPage() {
         ) : (
           <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-center">
             <p className="text-sm font-medium text-red-700">
-              {selectedUnit?.price === null
+              {!selectedUnit ? 'No packaging option available.' : selectedUnit.price === null
                 ? "Cannot order: No price configured. Please contact your supplier."
                 : "This product is currently out of stock"}
             </p>

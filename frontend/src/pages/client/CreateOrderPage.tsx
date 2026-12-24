@@ -1,3 +1,4 @@
+import { useCatalogScope } from '@/utils/catalogReference';
 import { useState, useEffect, useLayoutEffect, useRef } from 'react';
 import { Link, useLocation, useNavigate, useOutletContext, useSearchParams } from 'react-router-dom';
 import { ArrowLeftIcon, TrashIcon, PlusIcon, ShoppingBagIcon } from '@heroicons/react/24/outline';
@@ -49,6 +50,7 @@ export function CreateOrderPage() {
 
 function OrderEditor({ scope, generation, access }: { scope: string | null; generation: number; access: OrderAccess | null }) {
   const location = useLocation();
+  const catalogScope = useCatalogScope();
   const navigate = useNavigate();
   const [params] = useSearchParams();
   const replacing = params.get('replace');
@@ -74,12 +76,12 @@ function OrderEditor({ scope, generation, access }: { scope: string | null; gene
   const [editorLocked, setEditorLocked] = useState(Boolean(retained.value));
 
   useEffect(() => {
-    const state = location.state as { items?: OrderLineItem[] } | null;
-    if (state?.items && !retained.value) {
+    const state = location.state as { items?: OrderLineItem[]; catalogScope?: string } | null;
+    if (state?.items && !retained.value && (!state.catalogScope || state.catalogScope === catalogScope)) {
       setItems(state.items);
       setQuantityDrafts({});
     }
-  }, [location.state]);
+  }, [location.state, catalogScope, retained.value]);
 
   const validQuantity = (value: string) => /^\d+$/.test(value) && Number.isSafeInteger(Number(value)) && Number(value) > 0;
   const hasInvalidQuantity = items.some(item => !validQuantity(quantityDrafts[item.sellable_unit_id] ?? String(item.quantity)));
@@ -206,7 +208,7 @@ function OrderEditor({ scope, generation, access }: { scope: string | null; gene
       className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl border border-dashed border-primary-300 bg-primary-50 px-4 py-3 text-sm font-semibold text-primary-700 hover:bg-primary-100 disabled:opacity-40">
       <PlusIcon className="h-5 w-5" aria-hidden="true" /> Add Product
     </button>
-    {showPicker && <OrderProductPicker selected={items} onAdd={addUnit} onClose={() => setShowPicker(false)} />}
+    {showPicker && <OrderProductPicker selected={items} onDenied={access?.deny} onAdd={addUnit} onClose={() => setShowPicker(false)} />}
 
     <div>
       <label htmlFor="order-notes" className="mb-1 block text-sm font-medium text-gray-700">Notes (optional)</label>
@@ -239,7 +241,16 @@ function OrderEditor({ scope, generation, access }: { scope: string | null; gene
       }}
       onLockChange={setEditorLocked}
       replacing={Boolean(replacing)}
-      preview={async () => (await clientOrderService.preview({ items: orderItems })).data.data}
+      catalogOrder={!replacing}
+      preview={async () => {
+        try {
+          return (await clientOrderService.preview({ items: orderItems })).data.data;
+        } catch (error) {
+          const status = (error as { response?: { status: number } })?.response?.status;
+          if (owns() && (status === 401 || status === 403)) access?.deny();
+          throw error;
+        }
+      }}
       submit={async (quote, key) => {
         if (!owns()) throw new Error('Session changed');
         const saved = original.current;

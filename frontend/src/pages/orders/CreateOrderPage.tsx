@@ -1,3 +1,4 @@
+import { referenceNote, useCatalogScope } from '@/utils/catalogReference';
 import { isAxiosError } from 'axios';
 import { useState, useEffect } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
@@ -5,7 +6,7 @@ import { PlusIcon, ShoppingBagIcon, TrashIcon } from '@heroicons/react/24/outlin
 import { orderService } from '@/services/orderService';
 import { retailerService, type RetailerWithBinding } from '@/services/retailerService';
 import { skuService, type SKU } from '@/services/skuService';
-import { pricingService } from '@/services/pricingService';
+import { pricingService, type OrderReference } from '@/services/pricingService';
 import { inventoryService } from '@/services/inventoryService';
 import { useAuthStore } from '@/stores/authStore';
 import { PageHeader } from '@/components/layout/PageHeader';
@@ -14,9 +15,9 @@ import { BasePriceDialog } from '@/components/pricing/BasePriceDialog';
 import { can } from '@/utils/permissions';
 import { QuoteConsent } from '@/components/pricing/QuoteConsent';
 import { formatMoney } from '@/utils/printFormat';
-import type { RetailerPriceView } from '@/types/pricing';
 
 interface OrderLineItem {
+  reference?: OrderReference;
   sellable_unit_id: string;
   sku_code: string;
   name: string;
@@ -27,6 +28,10 @@ interface OrderLineItem {
 }
 
 export function CreateOrderPage() {
+  return <MerchantOrder key={useCatalogScope()} />;
+}
+
+function MerchantOrder() {
   const navigate = useNavigate();
   const [params] = useSearchParams();
   const replacing = params.get('replace');
@@ -57,7 +62,8 @@ export function CreateOrderPage() {
   // Picker State
   const [showPicker, setShowPicker] = useState(false);
   const [skus, setSkus] = useState<SKU[]>([]);
-  const [prices, setPrices] = useState<Record<string, string>>({});
+  const [denied, setDenied] = useState(false);
+  const [prices, setPrices] = useState<Record<string, OrderReference>>({});
   const [stocks, setStocks] = useState<Record<string, number>>({});
   const [loadingProducts, setLoadingProducts] = useState(false);
   const [productsFailed, setProductsFailed] = useState(false);
@@ -85,28 +91,33 @@ export function CreateOrderPage() {
     setLoadingProducts(true);
     setProductsFailed(false);
     setStocks({});
+    setPrices({});
+    setSkus([]);
 
     async function loadProducts() {
       try {
-        const [skusRes, pricesRes, stocksRes] = await Promise.all([
-          skuService.getAll(1, 50, searchQuery, true),
-          pricingService.getPrices(retailerId, 1, 100),
+        const skusRes = await skuService.getAll(1, 50, searchQuery, true);
+        const visible = skusRes.data.data.items;
+        if (!active || !visible.length) return;
+        const [pricesRes, stocksRes] = await Promise.all([
+          pricingService.getPrices(retailerId, 1, 100, replacing ? undefined : visible.map(s => s.id)),
           // Inventory visibility is optional for sales. The API still enforces it.
           canReadInventory ? inventoryService.getStocks(1, 100).catch(() => null) : null,
         ]);
         if (!active) return;
 
-        setSkus(skusRes.data.data.items);
-        const priceMap: Record<string, string> = {};
-        pricesRes.data.data.items.forEach((p: RetailerPriceView) => {
-          if (p.price) priceMap[p.sku_code] = p.price;
-        });
-        setPrices(priceMap);
-        setCurrency(pricesRes.data.data.items[0]?.currency || null);
+        const refs: OrderReference[] = pricesRes.data.data.items;
+        if (refs.some(p => p.retailer_id !== retailerId)) throw new Error('Customer changed');
+        setSkus(visible);
+        setPrices(Object.fromEntries(refs.map(p => [p.sku_id, p])));
+        setCurrency(refs[0]?.currency || null);
         if (stocksRes) {
           setStocks(Object.fromEntries(stocksRes.data.data.items.map(s => [s.sku_code, s.quantity_on_hand])));
         }
-      } catch {
+      } catch (error) {
+        if (active && !replacing && isAxiosError(error) && [401, 403].includes(error.response?.status ?? 0)) {
+          setDenied(true);
+        }
         if (active) setProductsFailed(true);
       } finally {
         if (active) setLoadingProducts(false);
@@ -115,7 +126,7 @@ export function CreateOrderPage() {
 
     void loadProducts();
     return () => { active = false; };
-  }, [showPicker, retailerId, searchQuery, canReadInventory, sessionGeneration]);
+  }, [showPicker, retailerId, searchQuery, canReadInventory, sessionGeneration, replacing]);
 
   // If retailer changes, clear items (prices might be different)
   useEffect(() => {
@@ -123,6 +134,9 @@ export function CreateOrderPage() {
   }, [retailerId]);
 
   const addProduct = (sku: SKU) => {
+    const reference = prices[sku.id];
+    if (reference && (reference.retailer_id !== retailerId || reference.sku_code !== sku.sku_code ||
+        (!replacing && (reference.in_stock === false || (reference.order_reference && !reference.price))))) return;
     const existing = items.find((i) => i.sellable_unit_id === sku.id);
     if (existing) {
       setItems(items.map((i) =>
@@ -136,7 +150,8 @@ export function CreateOrderPage() {
         sku_code: sku.sku_code,
         name: sku.name,
         quantity: 1,
-        price: prices[sku.sku_code] || null,
+        reference,
+        price: reference?.price || null,
         stock: canReadInventory ? stocks[sku.sku_code] : undefined
       }]);
     }
@@ -161,6 +176,8 @@ export function CreateOrderPage() {
   const orderItems: WholesalerOrderItemCreate[] = items.map(i => ({
     sellable_unit_id: i.sellable_unit_id, sku_code: i.sku_code, quantity: i.quantity,
   }));
+
+  if (denied) return <p role="alert">Customer prices unavailable. Verify your access before continuing.</p>;
 
   return (
     <div>
@@ -193,9 +210,12 @@ export function CreateOrderPage() {
             <select
               id="retailer"
               value={retailerId}
-              onChange={(e) => setRetailerId(e.target.value)}
+              onChange={(e) => {
+                setItems([]); setPrices({}); setSkus([]); setShowPicker(false);
+                setRetailerId(e.target.value);
+              }}
               className="mt-1 block w-full rounded-md border-gray-300 py-2 pl-3 pr-10 text-base focus:border-primary-500 focus:outline-none focus:ring-primary-500 sm:text-sm"
-              disabled={loadingRetailers}
+              disabled={loadingRetailers || quoteLocked}
             >
               <option value="">Select a customer...</option>
               {retailers.map((r) => (
@@ -235,6 +255,7 @@ export function CreateOrderPage() {
                       <div className="flex justify-between text-base font-medium text-gray-900">
                         <h3>{item.name}</h3>
                         <p className="ml-4">
+                          {item.price && item.reference && !replacing && <span className="block text-xs">{referenceNote(item.reference)}</span>}
                           {item.price ? formatCurrency(item.price) : <span className="text-sm text-gray-600">
                             {item.priceUpdated ? 'Review the server quote for the updated price' : 'No Price'}
                           </span>}
@@ -264,8 +285,8 @@ export function CreateOrderPage() {
                           >+</button>
                         </div>
                         {canReadInventory && item.stock !== undefined && (
-                          <span className={`text-xs ${item.quantity > item.stock ? 'text-red-600 font-medium' : 'text-gray-500'}`}>
-                            {item.stock} in stock
+                          <span className={`text-xs ${!item.reference?.available_after_opening_case && item.quantity > item.stock ? 'text-red-600 font-medium' : 'text-gray-500'}`}>
+                            {item.reference?.available_after_opening_case ? 'Available after case opening' : item.stock + ' in stock'}
                           </span>
                         )}
                       </div>
@@ -325,7 +346,8 @@ export function CreateOrderPage() {
               Cancel
             </button>
             <QuoteConsent
-              key={priceUpdate}
+              catalogOrder={!replacing}
+              key={retailerId + ':' + priceUpdate}
               intent={JSON.stringify({ retailerId, orderItems, notes })}
               onLockChange={setQuoteLocked}
               disabled={!items.length || !retailerId || !hasCreatePermission}
@@ -336,6 +358,7 @@ export function CreateOrderPage() {
                 } catch (error) {
                   if (isAxiosError(error)) {
                     const { status, data } = error.response ?? {};
+                    if (!replacing && (status === 401 || status === 403)) setDenied(true);
                     if (status === 409 && data?.code === 'BASE_PRICE_REQUIRED') {
                       const selection = items.length === 1 ? `SKU ${items[0].sku_code}` : 'One of the selected SKUs';
                       throw new Error(`${selection} is missing a base price. Open Pricing on the affected SKU, or ask someone with pricing access. Then review the server quote again.`);
@@ -401,7 +424,10 @@ export function CreateOrderPage() {
               ) : (
                 <ul className="divide-y divide-gray-200">
                   {skus.map((sku) => {
-                    const price = prices[sku.sku_code];
+                    const reference = prices[sku.id];
+                    const price = reference?.price;
+                    const blocked = !replacing && ((reference?.order_reference && !price) ||
+                      reference?.in_stock === false);
                     const stock = canReadInventory ? stocks[sku.sku_code] : undefined;
 
                     return (
@@ -418,7 +444,7 @@ export function CreateOrderPage() {
                               {stock !== undefined && (
                                 <>
                                   <span className="text-gray-300">&bull;</span>
-                                  <span className={stock > 0 ? 'text-green-600' : 'text-red-600'}>{stock} in stock</span>
+                                  <span className={reference?.available_after_opening_case || stock > 0 ? 'text-green-600' : 'text-red-600'}>{reference?.in_stock === false ? 'Out of stock' : reference?.available_after_opening_case ? 'Available after case opening' : stock + ' in stock'}</span>
                                 </>
                               )}
                             </div>
@@ -426,14 +452,16 @@ export function CreateOrderPage() {
                         </div>
                         <div className="flex items-center gap-4">
                           <div className="text-right">
+                            {reference && !replacing && <span className="block text-xs">{referenceNote(reference)}</span>}
                             {price ? (
                               <span className="text-sm font-medium text-gray-900">{formatCurrency(price)}</span>
                             ) : (
-                              <span className="text-sm font-medium text-red-600">No price set</span>
+                              <span className="text-sm font-medium text-red-600">{blocked ? 'Unavailable' : 'No price set'}</span>
                             )}
                           </div>
                           <button
                             type="button"
+                            disabled={blocked}
                             onClick={() => addProduct(sku)}
                             className="rounded border border-gray-300 bg-white px-2.5 py-1.5 text-xs font-medium text-gray-700 shadow-sm hover:bg-gray-50 focus:outline-none"
                           >

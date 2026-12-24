@@ -1,3 +1,4 @@
+import { referenceNote } from '@/utils/catalogReference';
 import { useEffect, useRef, useState } from 'react';
 import { Dialog } from '@headlessui/react';
 import { CheckIcon, MagnifyingGlassIcon, PlusIcon, XMarkIcon } from '@heroicons/react/24/outline';
@@ -10,9 +11,10 @@ interface Props {
   selected: { sellable_unit_id: string; quantity: number }[];
   onAdd: (product: ClientProduct, unit: ClientSellableUnit) => void;
   onClose: () => void;
+  onDenied?: () => void;
 }
 
-export function OrderProductPicker({ selected, onAdd, onClose }: Props) {
+export function OrderProductPicker({ selected, onAdd, onClose, onDenied }: Props) {
   const [query, setQuery] = useState('');
   const [page, setPage] = useState(1);
   const [pages, setPages] = useState(1);
@@ -31,17 +33,20 @@ export function OrderProductPicker({ selected, onAdd, onClose }: Props) {
       try {
         const response = await clientProductService.getAll(page, 20, { search: query.trim() || undefined });
         if (!active) return;
-        setProducts(response.data.data.items.filter(product => product.units.some(unit => unit.can_order)));
+        setProducts(response.data.data.items.filter(product => product.units.some(unit => unit.can_order || referenceNote(unit))));
         setPages(Math.max(1, response.data.data.pagination.pages));
-      } catch {
-        if (active) setError(true);
+      } catch (failure) {
+        if (!active) return;
+        const status = (failure as { response?: { status: number } })?.response?.status;
+        if (status === 403 || status === 401) onDenied?.();
+        setError(true);
       } finally {
         if (active) setLoading(false);
       }
     }, query.trim() ? 300 : 0);
     // In-flight responses lose ownership on search, paging, retry or dismissal.
     return () => { active = false; window.clearTimeout(timer); };
-  }, [query, page, attempt]);
+  }, [query, page, attempt, onDenied]);
 
   return <Dialog open onClose={onClose} initialFocus={heading} className="relative z-50">
     <div className="fixed inset-0 bg-gray-900/40" aria-hidden="true" />
@@ -83,7 +88,10 @@ export function OrderProductPicker({ selected, onAdd, onClose }: Props) {
                 <h3 className="min-w-0 break-words text-sm font-semibold text-gray-900">{product.name}</h3>
               </div>
               <div className="mt-3 space-y-2">
-                {product.units.filter(unit => unit.can_order).map(unit => {
+                {product.units.filter(unit => unit.can_order || referenceNote(unit)).map(unit => {
+                  if (!unit.can_order) return <p key={unit.sellable_unit_id} className="text-sm text-gray-600">
+                    {unit.sku_code} · {referenceNote(unit)} {!unit.in_stock && 'Out of stock'}
+                  </p>;
                   const quantity = selected.find(item => item.sellable_unit_id === unit.sellable_unit_id)?.quantity || 0;
                   return <button key={unit.sellable_unit_id} type="button" data-testid={`picker-unit-${unit.sku_code}`}
                     aria-label={`Add ${unit.sku_code}, ${unit.package_quantity} ${unit.unit}; ${quantity} selected`}
@@ -99,6 +107,7 @@ export function OrderProductPicker({ selected, onAdd, onClose }: Props) {
                     </div>
                     <div className="min-w-0 text-right">
                       {unit.price !== null && <p className="break-words text-sm font-semibold text-gray-900">{formatMoney(unit.price, unit.currency)}</p>}
+                      <p className="text-xs">{referenceNote(unit)}</p>
                       {quantity > 0 && <p className="mt-1 text-xs font-medium text-primary-700">{quantity} selected</p>}
                     </div>
                     <PlusIcon className="h-5 w-5 shrink-0 text-primary-600" aria-hidden="true" />

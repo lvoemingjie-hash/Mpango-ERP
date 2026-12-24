@@ -1,3 +1,4 @@
+import { bottleBan } from '@/utils/catalogReference';
 import { useEffect, useRef, useState } from 'react';
 import type { ServerQuote } from '@/types/pricing';
 import { formatMoney } from '@/utils/printFormat';
@@ -10,6 +11,7 @@ export interface PendingQuoteSubmission {
 
 interface Props {
   intent: string;
+  catalogOrder?: boolean;
   disabled?: boolean;
   replacing?: boolean;
   preview: () => Promise<ServerQuote>;
@@ -25,7 +27,7 @@ interface Props {
 }
 
 /** The retained pending closure owns the original accepted intent on an unknown result. */
-export function QuoteConsent({ intent, disabled, replacing, preview, submit,
+export function QuoteConsent({ intent, disabled, replacing, catalogOrder, preview, submit,
   initialPending, onPendingChange, onLockChange, onStale, canSubmit }: Props) {
   const [quote, setQuote] = useState<ServerQuote | null>(initialPending?.quote || null);
   const [busy, setBusy] = useState(false);
@@ -50,7 +52,14 @@ export function QuoteConsent({ intent, disabled, replacing, preview, submit,
       const result = await preview();
       if (liveIntent.current === requestedIntent) setQuote(result);
     }
-    catch (error) { setMessage(normalizeApiError(error)); }
+    catch (error) {
+      const response = (error as { response?: { status: number; data?: { code?: string } } })?.response;
+      if (catalogOrder && !replacing && response?.status === 409 && response.data?.code === 'BOTTLE_SALE_DISABLED') {
+        if (liveIntent.current !== requestedIntent) return;
+        setQuote(null);
+        setMessage(bottleBan);
+      } else setMessage(normalizeApiError(error));
+    }
     finally { setBusy(false); }
   };
   const accept = async () => {
@@ -107,6 +116,8 @@ export function QuoteConsent({ intent, disabled, replacing, preview, submit,
           try { setQuote(await onStale()); }
           catch (refreshError) { setQuote(null); setMessage(normalizeApiError(refreshError)); return; }
           setMessage(response.data?.message || 'A selected line is no longer available. Review its current reason.');
+        } else if (catalogOrder && !replacing && response.status === 409 && response.data?.code === 'BOTTLE_SALE_DISABLED') {
+          setQuote(null); setMessage(bottleBan);
         } else { setQuote(null); setMessage(response.data?.message || normalizeApiError(error)); }
       }
     } finally { sending.current = false; setBusy(false); onLockChange?.(Boolean(pending.current)); }

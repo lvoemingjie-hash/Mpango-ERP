@@ -20,6 +20,7 @@ export interface ClientSellableUnit {
   price: string | null;
   currency?: 'KES' | 'UGX' | null;
   display_label?: string | null;
+  price_source?: string | null;
   unorderable_reason?: string | null;
   in_stock: boolean;
   stock_level: StockLevel;

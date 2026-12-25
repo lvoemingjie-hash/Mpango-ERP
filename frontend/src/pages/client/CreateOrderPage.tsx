@@ -8,7 +8,7 @@ import { clientOrderService } from '@/services/clientOrderService';
 import { QuoteConsent } from '@/components/pricing/QuoteConsent';
 import { formatMoney } from '@/utils/printFormat';
 import { useAuthStore } from '@/stores/authStore';
-import { operationScope, ownsOperation, readPending, savePending, clearPending } from '@/utils/pendingClientOperation';
+import { matchesReplacement, operationScope, ownsOperation, readPending, savePending, clearPending } from '@/utils/pendingClientOperation';
 import type { PendingOperation } from '@/utils/pendingClientOperation';
 import type { ClientProduct, ClientSellableUnit, CreateOrderItem } from '@/types/client';
 import type { ClientPortalContext } from '@/types/partyContext';
@@ -39,13 +39,13 @@ export function CreateOrderPage() {
   const scope = operationScope(replacing ? 'replace' : 'create', replacing || 'new');
   const identity = access?.identity;
   const portal = auth.retailerPortalCode || auth.tenantCode;
-  if (!replacing && (!identity || !auth.accessToken || identity.context.user_id !== auth.user?.id
+  if (!identity || !auth.accessToken || identity.context.user_id !== auth.user?.id
       || identity.context.tenant_id !== auth.user.tenant_id || identity.supplier.id !== auth.user.tenant_id
-      || identity.supplier.code !== portal || identity.binding.status !== 'active')) {
+      || identity.supplier.code !== portal || identity.binding.status !== 'active') {
     return <p>This session cannot recover an order yet. Refresh business identity to verify access.</p>;
   }
   const editorKey = JSON.stringify([scope, auth.sessionGeneration, identity?.retailer.id, identity?.binding.id]);
-  return <OrderEditor key={editorKey} scope={scope} generation={auth.sessionGeneration} access={replacing ? null : access} />;
+  return <OrderEditor key={editorKey} scope={scope} generation={auth.sessionGeneration} access={access} />;
 }
 
 function OrderEditor({ scope, generation, access }: { scope: string | null; generation: number; access: OrderAccess | null }) {
@@ -74,10 +74,11 @@ function OrderEditor({ scope, generation, access }: { scope: string | null; gene
   const [showPicker, setShowPicker] = useState(false);
   const [quantityDrafts, setQuantityDrafts] = useState<Record<string, string>>({});
   const [editorLocked, setEditorLocked] = useState(Boolean(retained.value));
+  const [storageFailed, setStorageFailed] = useState(false);
 
   useEffect(() => {
     const state = location.state as { items?: OrderLineItem[]; catalogScope?: string } | null;
-    if (state?.items && !retained.value && (!state.catalogScope || state.catalogScope === catalogScope)) {
+    if (state?.items && !retained.value && !original.current && (!state.catalogScope || state.catalogScope === catalogScope)) {
       setItems(state.items);
       setQuantityDrafts({});
     }
@@ -126,18 +127,19 @@ function OrderEditor({ scope, generation, access }: { scope: string | null; gene
   }));
 
   // Permission changes can occur without a new session generation.
+  if (storageFailed) return <p role="alert">Unable to retain or verify the original request. Check Orders before continuing.</p>;
   if (!authorized) return <section>
     <p role="alert">You no longer have access to submit orders here.</p>
     {editorLocked && <button disabled type="button">Retry same accepted submission</button>}
   </section>;
 
-  if (kind === 'create' && retained.error) return <section>
+  if (retained.error) return <section>
     <p role="alert">{retained.error}</p>
     <button disabled type="button">Review server quote</button>
   </section>;
 
   // Never infer a historical binding from the account, quote or today's portal.
-  if (kind === 'create' && retained.value && (retained.value.kind !== 'create'
+  if (retained.value && (retained.value.kind !== kind
       || !retained.value.relationship || retained.value.relationship.binding !== access?.identity.binding.id
       || retained.value.relationship.retailer !== access.identity.retailer.id)) {
     return <p role="alert">The original business relationship could not be verified. Check Orders or contact support.</p>;
@@ -155,8 +157,9 @@ function OrderEditor({ scope, generation, access }: { scope: string | null; gene
         <ArrowLeftIcon className="h-5 w-5" aria-hidden="true" />
       </button>
       <div>
-        <h1 className="text-lg font-bold text-gray-900">New Order</h1>
-        <p className="text-sm text-gray-500">Choose packs, then review current prices.</p>
+        <h1 className="text-lg font-bold text-gray-900">{replacing ? 'Replace draft' : 'New Order'}</h1>
+        {replacing && <p className="break-all text-sm font-medium">Original draft #{replacing}</p>}
+        {!editorLocked && <p className="text-sm text-gray-500">Choose packs, then review current prices.</p>}
       </div>
     </div>
 
@@ -179,7 +182,7 @@ function OrderEditor({ scope, generation, access }: { scope: string | null; gene
               <h3 className="break-words text-sm font-semibold text-gray-900">{item.name}</h3>
               {item.unit && <p className="mt-0.5 text-sm text-gray-700">{item.package_quantity} &times; {item.unit}</p>}
               <p className="mt-0.5 break-all text-xs text-gray-500">{item.sku_code}</p>
-              {item.price != null && <p className="mt-1 text-sm font-medium text-gray-700">{formatMoney(item.price, item.currency)} <span className="text-xs font-normal text-gray-500">per pack, indicative</span></p>}
+              {!editorLocked && item.price != null && <p className="mt-1 text-sm font-medium text-gray-700">{formatMoney(item.price, item.currency)} <span className="text-xs font-normal text-gray-500">per pack, indicative</span></p>}
             </div>
             <button type="button" aria-label={`Remove ${item.sku_code}`} disabled={editorLocked} onClick={() => removeItem(item.sellable_unit_id)}
               className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-gray-400 hover:bg-red-50 hover:text-red-600 disabled:opacity-40">
@@ -212,18 +215,17 @@ function OrderEditor({ scope, generation, access }: { scope: string | null; gene
 
     <div>
       <label htmlFor="order-notes" className="mb-1 block text-sm font-medium text-gray-700">Notes (optional)</label>
-      <textarea id="order-notes" value={notes} disabled={editorLocked} onChange={event => setNotes(event.target.value)}
+      <textarea id="order-notes" value={notes} disabled={editorLocked} onChange={event => { if (!editorLocked) setNotes(event.target.value); }}
         placeholder="Any special instructions..." rows={2}
         className="w-full resize-none rounded-xl border border-gray-300 px-3 py-2 text-base shadow-sm outline-none focus:border-primary-500 focus:ring-1 focus:ring-primary-500 disabled:bg-gray-50" />
     </div>
-    <p className="text-sm text-gray-500">Catalog prices are indicative. Review the server quote before accepting this draft.</p>
-    {retained.error && <p role="alert" className="text-sm text-red-700">{retained.error}</p>}
-    {retained.value && <p className="text-sm text-amber-800">An accepted order is awaiting a verified result. The quote below is the original request; recovery keeps its quantities and notes unchanged.</p>}
+    {!editorLocked && <p className="text-sm text-gray-500">Catalog prices are indicative. Review the server quote before accepting this draft.</p>}
+    {editorLocked && <p className="text-sm text-amber-800">An accepted order is awaiting a verified result. The quote below is the original request; recovery keeps its quantities and notes unchanged.</p>}
     <QuoteConsent
-      intent={JSON.stringify({ orderItems, notes, quantityDrafts })}
+      intent={JSON.stringify({ replacing, orderItems, notes, quantityDrafts })}
       disabled={!owns() || Boolean(retained.error) || !items.length || hasInvalidQuantity}
       canSubmit={owns}
-      initialPending={retained.value && retained.value.kind !== 'declare' ? retained.value : null}
+      initialPending={retained.value}
       onPendingChange={pending => {
         if (!owns()) throw new Error('Session changed');
         if (!pending) {
@@ -236,15 +238,22 @@ function OrderEditor({ scope, generation, access }: { scope: string | null; gene
         const value: PendingOperation = { version: 1, scope, kind, key: pending.key, quote: pending.quote,
           ...(access && { relationship: { retailer: access.identity.retailer.id, binding: access.identity.binding.id } }),
           body: { items: orderItems, ...(notes ? { notes } : {}), quote_token: pending.quote.quote_token } };
-        savePending(value);
+        try { savePending(value); }
+        catch (error) { if (replacing) setStorageFailed(true); throw error; }
         original.current = JSON.parse(JSON.stringify(value)) as PendingOperation;
       }}
       onLockChange={setEditorLocked}
       replacing={Boolean(replacing)}
-      catalogOrder={!replacing}
+      catalogOrder
       preview={async () => {
         try {
-          return (await clientOrderService.preview({ items: orderItems })).data.data;
+          const quote = (await clientOrderService.preview({
+            items: orderItems, ...(replacing && { replaces_order_id: replacing }),
+          })).data.data;
+          if (replacing && !matchesReplacement(quote, replacing, orderItems)) {
+            throw new Error('The quote does not match this draft. Review the original order.');
+          }
+          return quote;
         } catch (error) {
           const status = (error as { response?: { status: number } })?.response?.status;
           if (owns() && (status === 401 || status === 403)) access?.deny();
@@ -256,22 +265,23 @@ function OrderEditor({ scope, generation, access }: { scope: string | null; gene
         const saved = original.current;
         if (!saved || saved.kind === 'declare' || saved.key !== key || saved.quote.quote_token !== quote.quote_token) throw new Error('Original request unavailable');
         // Re-check persistence immediately before every write, including recovery.
-        if (saved.kind === 'create') {
-          const current = readPending(scope, 'create');
-          if (current.error || JSON.stringify(current.value) !== JSON.stringify(saved)) throw new Error('Original request unavailable');
-        } else {
-          savePending(saved);
+        const current = readPending(scope, kind);
+        if (current.error || JSON.stringify(current.value) !== JSON.stringify(saved)) {
+          if (replacing) setStorageFailed(true);
+          throw new Error('Original request unavailable');
         }
         const data = saved.body;
-        const result = replacing
-          ? await clientOrderService.replaceDraft(replacing, data, key)
-          : await clientOrderService.create(data, key).catch((error: unknown) => {
+        const result = await (replacing
+          ? clientOrderService.replaceDraft(replacing, data, key)
+          : clientOrderService.create(data, key)).catch((error: unknown) => {
             const status = (error as { response?: { status?: number } })?.response?.status;
+            // Identity refresh can unmount this editor. The layout owns the visit.
             if (status === 401 || status === 403) access?.deny();
             throw error;
           });
         if (!owns()) throw new Error('Session changed');
         if (typeof result.data.data.id !== 'string' || !result.data.data.id.trim()) throw new Error('Result unavailable');
+        if (replacing && result.data.data.replaces_order_id !== replacing) throw new Error('Result unavailable');
         confirmedId.current = result.data.data.id;
         setCreatedId(result.data.data.id);
         try { clearPending(saved); }

@@ -5,7 +5,7 @@ import type { OrderPrintView } from '@/types/print';
 import type { ServerQuote } from '@/types/pricing';
 
 export const clientOrderService = {
-  preview: (data: Omit<CreateOrderRequest, 'quote_token' | 'notes'>) =>
+  preview: (data: Omit<CreateOrderRequest, 'quote_token' | 'notes'> & { replaces_order_id?: string }) =>
     api.post<ApiResponse<ServerQuote>>('/client/orders/quote', data),
 
   create: (data: CreateOrderRequest, key: string) =>

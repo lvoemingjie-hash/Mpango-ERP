@@ -89,5 +89,5 @@ export const retailerService = {
 
   // Keep old endpoint if still needed anywhere, though the UI will now use getAll
   getBindings: () =>
-    api.get<ApiResponse<{ items: { binding: { status: string, created_at: string }, retailer: Retailer | null }[] }>>('/retailers/bindings'),
+    api.get<ApiResponse<{ items: { binding: { id: string; wholesaler_id: string; retailer_id: string; status: string; created_at: string }, retailer: Retailer | null }[] }>>('/retailers/bindings'),
 };

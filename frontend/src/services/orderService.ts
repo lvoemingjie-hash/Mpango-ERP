@@ -39,7 +39,7 @@ export const orderService = {
       ? { confirmationFeedback: true, headers: { 'Cache-Control': 'no-cache' } }
       : undefined),
 
-  preview: (data: Omit<WholesalerOrderCreateRequest, 'quote_token' | 'notes'>) =>
+  preview: (data: Omit<WholesalerOrderCreateRequest, 'quote_token' | 'notes'> & { replaces_order_id?: string }) =>
     api.post<ApiResponse<ServerQuote>>('/orders/quote', data),
 
   create: (data: WholesalerOrderCreateRequest, key: string) =>

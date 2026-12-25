@@ -1,7 +1,8 @@
+import { clearPending, matchesReplacement, readPending, replacementRoute, retentionError, savePending, type PendingOperation } from '@/utils/pendingClientOperation';
 import { referenceNote, useCatalogScope } from '@/utils/catalogReference';
 import { isAxiosError } from 'axios';
-import { useState, useEffect } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useState, useEffect, useLayoutEffect, useRef } from 'react';
+import { useNavigate, useLocation, useSearchParams } from 'react-router-dom';
 import { PlusIcon, ShoppingBagIcon, TrashIcon } from '@heroicons/react/24/outline';
 import { orderService } from '@/services/orderService';
 import { retailerService, type RetailerWithBinding } from '@/services/retailerService';
@@ -27,25 +28,92 @@ interface OrderLineItem {
   priceUpdated?: boolean;
 }
 
+type Saved = Exclude<PendingOperation, { kind: 'declare' }>;
+type Target = {
+  id: string; retailer: string; name: string; binding: string;
+  scope: string; saved: Saved | null;
+};
+
 export function CreateOrderPage() {
-  return <MerchantOrder key={useCatalogScope()} />;
+  const [params] = useSearchParams();
+  const location = useLocation();
+  const authority = useCatalogScope();
+  const { accessToken, user } = useAuthStore();
+  if (!replacementRoute(params, true)) return <p role="alert">Select a draft from Sales.</p>;
+  const target = params.get('replace');
+  if (!target) return <MerchantOrder key={authority} />;
+  if (!accessToken || !user?.id || !user.tenant_id || !user.tenant_schema ||
+      !can(user, 'orders:create') || !can(user, 'orders:update') ||
+      !can(user, 'orders:read') || !can(user, 'retailers:read')) {
+    return <p role="alert">You do not have permission to replace this draft.</p>;
+  }
+  const retailer = params.get('retailer')!;
+  const scope = JSON.stringify([user.id, user.tenant_id, user.tenant_schema, 'merchant-replace', target]);
+  return <MerchantReplacement key={JSON.stringify([authority, location.key, target, retailer])}
+    id={target} tenant={user.tenant_id} retailer={retailer} scope={scope} />;
 }
 
-function MerchantOrder() {
+function MerchantReplacement({ id, tenant, retailer, scope }: {
+  id: string; tenant: string; retailer: string; scope: string;
+}) {
+  const [target, setTarget] = useState<Target | null>(null);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    let active = true;
+    async function verify() {
+      const { value, error } = readPending(scope, 'replace');
+      if (error || value?.kind === 'declare') throw new Error(retentionError);
+      const [source, bindings] = await Promise.all([orderService.getById(id), retailerService.getBindings()]);
+      const order = source.data.data;
+      const matches = bindings.data.data.items.filter(({ retailer: customer, binding }) =>
+        customer?.id === retailer && binding.wholesaler_id === tenant &&
+        binding.retailer_id === retailer && binding.status === 'active');
+      const binding = matches[0]?.binding.id;
+      if (matches.length !== 1 || !binding || order.id !== id || order.wholesaler_id !== tenant ||
+          order.retailer_id !== retailer || (order.status !== 'draft' && !(value && order.status === 'cancelled')) ||
+          (value && (value.relationship?.binding !== binding || value.relationship.retailer !== retailer))) {
+        throw new Error('Draft or relationship changed');
+      }
+      if (active) setTarget({ id, retailer, name: matches[0].retailer!.name, binding, scope, saved: value });
+    }
+    void verify().catch(() => {
+      if (active) setError('Cannot verify this draft or an earlier request. Check Sales before continuing.');
+    });
+    return () => { active = false; };
+  }, [id, tenant, retailer, scope]);
+  if (error) return <p role="alert">{error}</p>;
+  return target ? <MerchantOrder target={target} /> : <p>Checking the original draft…</p>;
+}
+
+function MerchantOrder({ target }: { target?: Target }) {
   const navigate = useNavigate();
-  const [params] = useSearchParams();
-  const replacing = params.get('replace');
+  const replacing = target?.id;
+  const original = useRef(target?.saved ?? null);
+  const mounted = useRef(true);
+  useLayoutEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const user = useAuthStore((s) => s.user);
   const hasCreatePermission = user?.permissions.includes('orders:create') || user?.roles.includes('admin');
 
   // Form State
-  const [retailerId, setRetailerId] = useState<string>(params.get('retailer') || '');
-  const [items, setItems] = useState<OrderLineItem[]>([]);
-  const [notes, setNotes] = useState('');
+  const [retailerId, setRetailerId] = useState<string>(target?.retailer || '');
+  const [items, setItems] = useState<OrderLineItem[]>(() =>
+    target?.saved?.quote.lines.map(line => ({
+      sellable_unit_id: line.sku_id, sku_code: line.sku_code, name: line.product_name, quantity: line.quantity,
+    })) ?? []);
+  const [notes, setNotes] = useState(target?.saved?.body.notes || '');
   const [priceItem, setPriceItem] = useState<{ item: OrderLineItem; retailerId: string; generation: number } | null>(null);
   const [priceUpdate, setPriceUpdate] = useState(0);
-  const [quoteLocked, setQuoteLocked] = useState(false);
+  const [quoteLocked, setQuoteLocked] = useState(Boolean(target?.saved));
+  const [accepted, setAccepted] = useState(target?.saved?.quote);
+  const [storageFailed, setStorageFailed] = useState(false);
   const sessionGeneration = useAuthStore(s => s.sessionGeneration);
+  const current = () => {
+    const state = useAuthStore.getState();
+    return mounted.current && !!state.accessToken && sessionGeneration === state.sessionGeneration &&
+      user?.id === state.user?.id && user?.tenant_id === state.user?.tenant_id &&
+      can(state.user, 'orders:create') && can(state.user, 'orders:update') &&
+      can(state.user, 'orders:read') && can(state.user, 'retailers:read');
+  };
   const canReadInventory = can(user, 'inventory:read');
   const canEditBasePrice = can(user, 'skus:read') && can(user, 'pricing:write');
 
@@ -81,8 +149,8 @@ function MerchantOrder() {
         setLoadingRetailers(false);
       }
     }
-    loadRetailers();
-  }, []);
+    if (!target) void loadRetailers();
+  }, [target]);
 
   useEffect(() => {
     if (!showPicker || !retailerId) return;
@@ -100,7 +168,7 @@ function MerchantOrder() {
         const visible = skusRes.data.data.items;
         if (!active || !visible.length) return;
         const [pricesRes, stocksRes] = await Promise.all([
-          pricingService.getPrices(retailerId, 1, 100, replacing ? undefined : visible.map(s => s.id)),
+          pricingService.getPrices(retailerId, 1, 100, visible.map(s => s.id)),
           // Inventory visibility is optional for sales. The API still enforces it.
           canReadInventory ? inventoryService.getStocks(1, 100).catch(() => null) : null,
         ]);
@@ -115,7 +183,7 @@ function MerchantOrder() {
           setStocks(Object.fromEntries(stocksRes.data.data.items.map(s => [s.sku_code, s.quantity_on_hand])));
         }
       } catch (error) {
-        if (active && !replacing && isAxiosError(error) && [401, 403].includes(error.response?.status ?? 0)) {
+        if (active && isAxiosError(error) && [401, 403].includes(error.response?.status ?? 0)) {
           setDenied(true);
         }
         if (active) setProductsFailed(true);
@@ -126,17 +194,17 @@ function MerchantOrder() {
 
     void loadProducts();
     return () => { active = false; };
-  }, [showPicker, retailerId, searchQuery, canReadInventory, sessionGeneration, replacing]);
+  }, [showPicker, retailerId, searchQuery, canReadInventory, sessionGeneration]);
 
   // If retailer changes, clear items (prices might be different)
   useEffect(() => {
-    setItems([]);
-  }, [retailerId]);
+    if (!target) setItems([]);
+  }, [retailerId, target]);
 
   const addProduct = (sku: SKU) => {
     const reference = prices[sku.id];
     if (reference && (reference.retailer_id !== retailerId || reference.sku_code !== sku.sku_code ||
-        (!replacing && (reference.in_stock === false || (reference.order_reference && !reference.price))))) return;
+        reference.in_stock === false || (reference.order_reference && !reference.price))) return;
     const existing = items.find((i) => i.sellable_unit_id === sku.id);
     if (existing) {
       setItems(items.map((i) =>
@@ -178,14 +246,16 @@ function MerchantOrder() {
   }));
 
   if (denied) return <p role="alert">Customer prices unavailable. Verify your access before continuing.</p>;
+  if (storageFailed) return <p role="alert">Unable to retain or verify the original request. Check Sales before continuing.</p>;
 
   return (
     <div>
       <PageHeader
-        title="Create Order"
+        title={target ? 'Replace draft' : 'Create Order'}
         description="Create an order manually on behalf of a customer."
       />
 
+      {target && <p className="break-all font-medium">Original draft #{target.id}</p>}
       <div className="mt-6 max-w-3xl space-y-6">
         {error && (
           <div className="rounded-md bg-red-50 p-4">
@@ -211,13 +281,15 @@ function MerchantOrder() {
               id="retailer"
               value={retailerId}
               onChange={(e) => {
+                if (target || quoteLocked) return;
                 setItems([]); setPrices({}); setSkus([]); setShowPicker(false);
                 setRetailerId(e.target.value);
               }}
               className="mt-1 block w-full rounded-md border-gray-300 py-2 pl-3 pr-10 text-base focus:border-primary-500 focus:outline-none focus:ring-primary-500 sm:text-sm"
-              disabled={loadingRetailers || quoteLocked}
+              disabled={Boolean(target) || loadingRetailers || quoteLocked}
             >
               <option value="">Select a customer...</option>
+              {target && <option value={target.retailer}>{target.name}</option>}
               {retailers.map((r) => (
                 <option key={r.retailer.id} value={r.retailer.id}>
                   {r.retailer.name} {r.retailer.phone ? `(${r.retailer.phone})` : ''}
@@ -234,7 +306,7 @@ function MerchantOrder() {
             <button
               type="button"
               onClick={() => setShowPicker(true)}
-              disabled={!retailerId}
+              disabled={!retailerId || quoteLocked}
               className="inline-flex items-center gap-x-1.5 rounded-md bg-primary-50 px-3 py-2 text-sm font-semibold text-primary-600 shadow-sm hover:bg-primary-100 disabled:opacity-50 disabled:cursor-not-allowed"
             >
               <PlusIcon className="-ml-0.5 h-5 w-5" aria-hidden="true" />
@@ -242,6 +314,7 @@ function MerchantOrder() {
             </button>
           </div>
 
+          {accepted && <p className="text-sm text-amber-800">Original accepted prices. Result pending verification, not a live quote or a confirmed order.</p>}
           {items.length === 0 ? (
             <p className="text-sm text-gray-500 text-center py-4 border-2 border-dashed border-gray-200 rounded-lg">
               {retailerId ? 'Click "Add Product" to start building the order.' : 'Select a customer first to add products.'}
@@ -255,8 +328,9 @@ function MerchantOrder() {
                       <div className="flex justify-between text-base font-medium text-gray-900">
                         <h3>{item.name}</h3>
                         <p className="ml-4">
-                          {item.price && item.reference && !replacing && <span className="block text-xs">{referenceNote(item.reference)}</span>}
-                          {item.price ? formatCurrency(item.price) : <span className="text-sm text-gray-600">
+                          {!accepted && item.price && item.reference && <span className="block text-xs">{referenceNote(item.reference)}</span>}
+                          {accepted ? formatMoney(accepted.lines.find(line => line.sku_id === item.sellable_unit_id)!.unit_price, accepted.currency)
+                            : item.price ? formatCurrency(item.price) : <span className="text-sm text-gray-600">
                             {item.priceUpdated ? 'Review the server quote for the updated price' : 'No Price'}
                           </span>}
                         </p>
@@ -273,7 +347,7 @@ function MerchantOrder() {
                           <button
                             type="button"
                             className="px-2 py-1 text-gray-600 hover:bg-gray-50 rounded-l-md"
-                            onClick={() => updateQuantity(item.sellable_unit_id, item.quantity - 1)}
+                            disabled={quoteLocked} onClick={() => updateQuantity(item.sellable_unit_id, item.quantity - 1)}
                           >-</button>
                           <span className="px-2 py-1 text-center min-w-[2.5rem] font-medium border-x border-gray-300">
                             {item.quantity}
@@ -281,10 +355,10 @@ function MerchantOrder() {
                           <button
                             type="button"
                             className="px-2 py-1 text-gray-600 hover:bg-gray-50 rounded-r-md"
-                            onClick={() => updateQuantity(item.sellable_unit_id, item.quantity + 1)}
+                            disabled={quoteLocked} onClick={() => updateQuantity(item.sellable_unit_id, item.quantity + 1)}
                           >+</button>
                         </div>
-                        {canReadInventory && item.stock !== undefined && (
+                        {!accepted && canReadInventory && item.stock !== undefined && (
                           <span className={`text-xs ${!item.reference?.available_after_opening_case && item.quantity > item.stock ? 'text-red-600 font-medium' : 'text-gray-500'}`}>
                             {item.reference?.available_after_opening_case ? 'Available after case opening' : item.stock + ' in stock'}
                           </span>
@@ -294,7 +368,7 @@ function MerchantOrder() {
                       <div className="flex">
                         <button
                           type="button"
-                          onClick={() => removeItem(item.sellable_unit_id)}
+                          disabled={quoteLocked} onClick={() => removeItem(item.sellable_unit_id)}
                           className="font-medium text-red-600 hover:text-red-500 flex items-center"
                         >
                           <TrashIcon className="h-4 w-4 mr-1" />
@@ -317,17 +391,17 @@ function MerchantOrder() {
             </label>
             <div className="mt-1">
               <textarea
-                id="notes"
+                id="notes" disabled={quoteLocked}
                 rows={3}
                 className="block w-full rounded-md border-gray-300 shadow-sm focus:border-primary-500 focus:ring-primary-500 sm:text-sm"
                 value={notes}
-                onChange={(e) => setNotes(e.target.value)}
+                onChange={(e) => { if (!quoteLocked) setNotes(e.target.value); }}
                 placeholder="Optional notes for this order"
               />
             </div>
           </div>
 
-          <div className="border-t border-gray-200 pt-4">
+          {!accepted && <div className="border-t border-gray-200 pt-4">
             <div className="flex justify-between text-base font-medium text-gray-900">
               <p>Estimated Total</p>
               <p>Review the server quote below</p>
@@ -335,7 +409,7 @@ function MerchantOrder() {
             <p className="mt-0.5 text-sm text-gray-500">
               Pricing is validated server-side. Errors will be shown if prices are missing or stock is insufficient.
             </p>
-          </div>
+          </div>}
 
           <div className="pt-4 flex justify-end gap-3">
             <button
@@ -346,19 +420,46 @@ function MerchantOrder() {
               Cancel
             </button>
             <QuoteConsent
-              catalogOrder={!replacing}
+              catalogOrder
+              canSubmit={target ? current : undefined}
+              initialPending={target?.saved}
+              onPendingChange={target ? pending => {
+                if (!current()) throw new Error('Access changed');
+                if (!pending) {
+                  if (original.current) clearPending(original.current);
+                  original.current = null;
+                  return;
+                }
+                const saved: Saved = {
+                  version: 1, kind: 'replace', key: pending.key, scope: target.scope, quote: pending.quote,
+                  relationship: { retailer: retailerId, binding: target.binding },
+                  body: { items: orderItems, ...(notes && { notes }), quote_token: pending.quote.quote_token },
+                };
+                try { savePending(saved); }
+                catch (error) { setStorageFailed(true); throw error; }
+                original.current = saved;
+              } : undefined}
               key={retailerId + ':' + priceUpdate}
-              intent={JSON.stringify({ retailerId, orderItems, notes })}
-              onLockChange={setQuoteLocked}
+              intent={JSON.stringify({ replacing, retailerId, orderItems, notes })}
+              onLockChange={locked => {
+                setQuoteLocked(locked);
+                setAccepted(locked ? original.current?.quote : undefined);
+              }}
               disabled={!items.length || !retailerId || !hasCreatePermission}
               replacing={Boolean(replacing)}
               preview={async () => {
                 try {
-                  return (await orderService.preview({ retailer_id: retailerId, items: orderItems })).data.data;
+                  const quote = (await orderService.preview({
+                    retailer_id: retailerId, items: orderItems, ...(replacing && { replaces_order_id: replacing }),
+                  })).data.data;
+                  if (target && (!current() || !matchesReplacement(quote, target.id, orderItems))) {
+                    throw new Error('The quote does not match this draft. Review the original order.');
+                  }
+                  return quote;
                 } catch (error) {
                   if (isAxiosError(error)) {
                     const { status, data } = error.response ?? {};
-                    if (!replacing && (status === 401 || status === 403)) setDenied(true);
+                    if (status === 401 || status === 403) setDenied(true);
                     if (status === 409 && data?.code === 'BASE_PRICE_REQUIRED') {
                       const selection = items.length === 1 ? `SKU ${items[0].sku_code}` : 'One of the selected SKUs';
                       throw new Error(`${selection} is missing a base price. Open Pricing on the affected SKU, or ask someone with pricing access. Then review the server quote again.`);
@@ -371,9 +472,30 @@ function MerchantOrder() {
                 }
               }}
               submit={async (quote, key) => {
-                const data = { retailer_id: retailerId, items: orderItems, notes: notes || null, quote_token: quote.quote_token };
-                if (replacing) await orderService.replaceDraft(replacing, data, key);
-                else await orderService.create(data, key);
+                if (target) {
+                  const saved = original.current;
+                  const stored = readPending(target.scope, 'replace');
+                  if (!current() || !saved || saved.key !== key || quote.quote_token !== saved.body.quote_token ||
+                      stored.error || JSON.stringify(stored.value) !== JSON.stringify(saved)) {
+                    setStorageFailed(true);
+                    throw new Error(retentionError);
+                  }
+                  const response = await orderService.replaceDraft(target.id, {
+                    ...saved.body, retailer_id: target.retailer, notes: saved.body.notes ?? null,
+                  }, key).catch(error => {
+                    if ([401, 403].includes(error.response?.status)) setDenied(true);
+                    throw error;
+                  });
+                  const result = response.data.data;
+                  if (!current() || !result.id || result.replaces_order_id !== target.id ||
+                      result.retailer_id !== target.retailer || result.wholesaler_id !== user?.tenant_id) {
+                    throw new Error('Check the result in Sales');
+                  }
+                  clearPending(saved);
+                  original.current = null;
+                } else {
+                  await orderService.create({ retailer_id: retailerId, items: orderItems, notes: notes || null, quote_token: quote.quote_token }, key);
+                }
                 navigate('/orders');
               }}
             />
@@ -426,7 +548,7 @@ function MerchantOrder() {
                   {skus.map((sku) => {
                     const reference = prices[sku.id];
                     const price = reference?.price;
-                    const blocked = !replacing && ((reference?.order_reference && !price) ||
+                    const blocked = ((reference?.order_reference && !price) ||
                       reference?.in_stock === false);
                     const stock = canReadInventory ? stocks[sku.sku_code] : undefined;
 
@@ -452,7 +574,7 @@ function MerchantOrder() {
                         </div>
                         <div className="flex items-center gap-4">
                           <div className="text-right">
-                            {reference && !replacing && <span className="block text-xs">{referenceNote(reference)}</span>}
+                            {reference && <span className="block text-xs">{referenceNote(reference)}</span>}
                             {price ? (
                               <span className="text-sm font-medium text-gray-900">{formatCurrency(price)}</span>
                             ) : (

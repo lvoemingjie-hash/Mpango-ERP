@@ -48,13 +48,14 @@ export function QuoteConsent({ intent, disabled, replacing, catalogOrder, previe
   const refresh = async () => {
     const requestedIntent = intent;
     setBusy(true); setMessage('');
+    if (replacing) setQuote(null);
     try {
       const result = await preview();
       if (liveIntent.current === requestedIntent) setQuote(result);
     }
     catch (error) {
       const response = (error as { response?: { status: number; data?: { code?: string } } })?.response;
-      if (catalogOrder && !replacing && response?.status === 409 && response.data?.code === 'BOTTLE_SALE_DISABLED') {
+      if (catalogOrder && response?.status === 409 && response.data?.code === 'BOTTLE_SALE_DISABLED') {
         if (liveIntent.current !== requestedIntent) return;
         setQuote(null);
         setMessage(bottleBan);
@@ -96,7 +97,7 @@ export function QuoteConsent({ intent, disabled, replacing, catalogOrder, previe
       } else if (canSubmit && (response?.status === 401 || response?.status === 403)) {
         setUnknown(true);
         setMessage('This session cannot recover the original order. Check your access with your supplier.');
-      } else if (canSubmit && !replacing && response?.data?.code === 'ORDER_CREATE_IDEMPOTENCY_CONFLICT') {
+      } else if (canSubmit && response?.data?.code === 'ORDER_CREATE_IDEMPOTENCY_CONFLICT') {
         setUnknown(true);
         setMessage('This request conflicts with an earlier submission. Check Orders before continuing.');
       } else if (!response || (response.status || 0) >= 500 || response.status === 408 || response.status === 429) {
@@ -107,7 +108,7 @@ export function QuoteConsent({ intent, disabled, replacing, catalogOrder, previe
         catch { setUnknown(true); setMessage('The original request could not be cleared. Check its result before starting another order.'); return; }
         pending.current = null; setUnknown(false);
         const detail = response.data?.details;
-        if ((response.data?.code === 'PRICE_PREVIEW_STALE' || response.data?.code === 'REORDER_PREVIEW_STALE') && detail?.quote) {
+        if (!replacing && (response.data?.code === 'PRICE_PREVIEW_STALE' || response.data?.code === 'REORDER_PREVIEW_STALE') && detail?.quote) {
           try { setQuote(onStale ? await onStale() : detail.quote); }
           catch (refreshError) { setQuote(null); setMessage(normalizeApiError(refreshError)); return; }
           setMessage(`Price changed: ${detail.old_total} → ${detail.new_total}; difference ${detail.delta}. ` +
@@ -116,7 +117,7 @@ export function QuoteConsent({ intent, disabled, replacing, catalogOrder, previe
           try { setQuote(await onStale()); }
           catch (refreshError) { setQuote(null); setMessage(normalizeApiError(refreshError)); return; }
           setMessage(response.data?.message || 'A selected line is no longer available. Review its current reason.');
-        } else if (catalogOrder && !replacing && response.status === 409 && response.data?.code === 'BOTTLE_SALE_DISABLED') {
+        } else if (catalogOrder && response.status === 409 && response.data?.code === 'BOTTLE_SALE_DISABLED') {
           setQuote(null); setMessage(bottleBan);
         } else { setQuote(null); setMessage(response.data?.message || normalizeApiError(error)); }
       }

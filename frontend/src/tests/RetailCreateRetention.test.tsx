@@ -124,7 +124,9 @@ describe('retail create consent', () => {
   });
   it('does not use a create projection on a replacement page', async () => {
     page('?replace=draft-A');
-    await consent(true);
+    fireEvent.click(screen.getByText('Review server quote'));
+    expect(await screen.findByRole('alert')).toHaveTextContent('does not match this draft');
+    expect(screen.queryByText('Accept and replace old draft')).toBeNull();
     expect(clientOrderService.replaceDraft).not.toHaveBeenCalled();
     expect(clientOrderService.create).not.toHaveBeenCalled();
   });

@@ -35,6 +35,9 @@ export interface SetPriceResponse {
 }
 
 export interface ServerQuote {
+  signature_version?: string;
+  intent?: string;
+  replaces_order_id?: string;
   quote_token: string;
   currency: 'KES' | 'UGX';
   country: 'KE' | 'UG';

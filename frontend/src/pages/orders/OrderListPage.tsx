@@ -625,7 +625,7 @@ function SessionOrders({ generation }: { generation: number }) {
                         } catch { /* Global interceptor reports read failures. */ }
                       }}>Negotiated prices</button>}
                       {!confirmation[o.id]?.phase && o.status === 'draft' && hasCreatePermission && hasUpdatePermission && <Link
-                        className="text-amber-700" to={`/orders/create?replace=${o.id}&retailer=${o.retailer_id}`}>
+                        className="text-amber-700" to={`/orders/new?replace=${o.id}&retailer=${o.retailer_id}`}>
                         Review quote / replace draft
                       </Link>}
                       {canConfirm(o.status) && (

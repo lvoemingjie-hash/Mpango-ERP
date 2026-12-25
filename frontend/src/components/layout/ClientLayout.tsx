@@ -1,3 +1,4 @@
+import { replacementRoute } from '@/utils/pendingClientOperation';
 import { Outlet, Link, useLocation, useMatch, useNavigate } from 'react-router-dom';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
@@ -38,22 +39,27 @@ function CurrentClientLayout({ scope }: { scope: string }) {
   const mounted = useRef(false);
   const attempt = useRef(0);
   // A previous page's successful header lookup cannot unlock a new visit.
-  const newOrder = Boolean(useMatch('/client/orders/new')) && !new URLSearchParams(location.search).has('replace');
+  const newOrder = Boolean(useMatch('/client/orders/new'));
   const entry = newOrder ? location.key : null;
-  const currentEntry = useRef(entry);
-  const [visit, setVisit] = useState(entry);
+  // History can return to the same location key, but not the same visit.
+  const [visit, setVisit] = useState({ entry });
+  const currentVisit = useRef(visit);
+  const relationship = useRef<string | null>(null);
   const [revision, setRevision] = useState(0);
   const [identity, setIdentity] = useState<ClientPortalContext | null>(null);
   const [loading, setLoading] = useState(true);
   const [unavailable, setUnavailable] = useState(false);
   useLayoutEffect(() => {
-    currentEntry.current = entry;
-    if (entry !== null && entry !== visit) {
-      ++attempt.current;
-      setIdentity(null);
-      setRevision(v => v + 1);
+    if (entry !== visit.entry) {
+      currentVisit.current = { entry };
+      relationship.current = null;
+      setVisit(currentVisit.current);
+      if (entry !== null) {
+        ++attempt.current;
+        setIdentity(null);
+        setRevision(v => v + 1);
+      }
     }
-    setVisit(entry);
   }, [entry, visit]);
 
   useEffect(() => {
@@ -77,6 +83,12 @@ function CurrentClientLayout({ scope }: { scope: string }) {
         const user = useAuthStore.getState().user;
         if (!isClientPortalContext(data) || data.context.user_id !== user?.id || data.context.tenant_id !== user?.tenant_id
           || data.supplier.id !== user?.tenant_id) throw new Error('Portal identity mismatch');
+        const next = JSON.stringify([data.retailer.id, data.binding.id]);
+        if (relationship.current !== null && relationship.current !== next) {
+          currentVisit.current = { entry: currentVisit.current.entry };
+          setVisit(currentVisit.current);
+        }
+        relationship.current = next;
         setIdentity(data);
       } catch {
         if (current()) { setIdentity(null); setUnavailable(true); }
@@ -87,12 +99,12 @@ function CurrentClientLayout({ scope }: { scope: string }) {
     return () => { mounted.current = false; request.abort(); };
   }, [scope, revision]);
 
-  const orderAccess = newOrder && visit === entry && !loading && identity ? {
+  const orderAccess = newOrder && visit.entry === entry && !loading && identity ? {
     identity,
     deny() {
       // A check started before a POST refusal cannot clear that refusal,
       // even if the editor was unmounted while the check was in flight.
-      if (!mounted.current || currentEntry.current !== entry || scope !== portalScope(useAuthStore.getState())) return;
+      if (!mounted.current || currentVisit.current !== visit || scope !== portalScope(useAuthStore.getState())) return;
       ++attempt.current;
       setIdentity(null);
       setLoading(false);
@@ -146,7 +158,9 @@ function CurrentClientLayout({ scope }: { scope: string }) {
 
       {/* Content */}
       <main className="mx-auto w-full max-w-lg flex-1 px-4 py-4">
-        <Outlet context={orderAccess} />
+        {newOrder && !replacementRoute(new URLSearchParams(location.search), false)
+          ? <p role="alert">Open the original draft to review its replacement.</p>
+          : <Outlet context={orderAccess} />}
       </main>
 
       {/* Bottom Navigation — mobile-friendly */}

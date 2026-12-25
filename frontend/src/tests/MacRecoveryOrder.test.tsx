@@ -56,9 +56,13 @@ describe('Mac ordinary order refresh recovery', () => {
 describe('Mac order recovery boundaries', () => {
   it('replays a replace against an already cancelled source with its original notes and body', async () => {
     const writes = new Map<string, unknown>();
+    vi.mocked(clientOrderService.preview).mockResolvedValueOnce({ data: { data: {
+      ...quote, quote_token: 'p3.example.invalid', signature_version: 'P3', intent: 'replace',
+      replaces_order_id: 'old-draft', reconsent_reason: null,
+    } } } as never);
     vi.mocked(clientOrderService.replaceDraft).mockImplementation(async (_id, body, key) => {
       if (!writes.has(key)) { writes.set(key, body); throw new Error('lost'); }
-      return { data: { data: { id: 'replacement' } } } as never;
+      return { data: { data: { id: 'replacement', replaces_order_id: 'old-draft' } } } as never;
     });
     const first = page(true);
     fireEvent.change(screen.getByLabelText('Notes (optional)'), { target: { value: 'Original instructions' } });

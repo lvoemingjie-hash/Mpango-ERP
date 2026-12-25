@@ -45,6 +45,11 @@ function validQuote(v: unknown, kind: 'create' | 'replace'): v is ServerQuote {
     // Original records have no projection metadata. Do not strip a newer
     // projection or interpret a versioned pack token as a legacy ordinary one.
     if (/^[a-z]+[0-9]+\./i.test(v.quote_token) && !/^s1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(v.quote_token)) return false;
+  } else if (kind === 'replace') {
+    if (!keys(v, [...createFields, 'replaces_order_id']) || v.intent !== 'replace'
+        || v.signature_version !== 'P3' || !text(v.replaces_order_id)
+        || !/^p3\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(v.quote_token)
+        || !(v.reconsent_reason === null || (text(v.reconsent_reason) && reviewReasons.includes(v.reconsent_reason)))) return false;
   } else {
     if (kind !== 'create' || !keys(v, createFields) || v.intent !== 'create'
         || (v.signature_version !== 'S1' && v.signature_version !== 'P2')
@@ -52,7 +57,7 @@ function validQuote(v: unknown, kind: 'create' | 'replace'): v is ServerQuote {
         || !/^(s1|p2)\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(v.quote_token)
         || !(v.reconsent_reason === null || (text(v.reconsent_reason) && reviewReasons.includes(v.reconsent_reason)))) return false;
   }
-  const sources = v.signature_version === 'P2' ? packSources : explicitSources;
+  const sources = v.signature_version === 'P2' || v.signature_version === 'P3' ? packSources : explicitSources;
   return ((v.currency === 'KES' && v.country === 'KE') || (v.currency === 'UGX' && v.country === 'UG'))
     && decimal(v.total) && typeof v.expires_at === 'number' && Number.isSafeInteger(v.expires_at) && v.expires_at > 0
     && Array.isArray(v.lines) && v.lines.length > 0 && v.lines.every(l => object(l)
@@ -86,6 +91,22 @@ function matchesCreate(quote: ServerQuote, items: unknown[]): boolean {
   return total === BigInt(quote.total.replace('.', ''));
 }
 
+// The verified portal and the Sales entry validate URL syntax before mounting
+// the editor. Compare the server's public projection without decoding a token.
+export function matchesReplacement(quote: ServerQuote, target: string, items: unknown[]) {
+  return validQuote(quote, 'replace') && quote.signature_version === 'P3'
+    && quote.replaces_order_id === target && matchesCreate(quote, items);
+}
+
+export function replacementRoute(params: URLSearchParams, merchant: boolean) {
+  const ids = params.getAll('replace');
+  const retailers = params.getAll('retailer');
+  if (Array.from(params.keys()).some(k => !['replace', 'retailer', 'w'].includes(k))) return false;
+  if (!ids.length) return !retailers.length;
+  return ids.length === 1 && uuid(ids[0]) && ids[0] === ids[0].toLowerCase()
+    && (merchant ? retailers.length === 1 && uuid(retailers[0]) : !retailers.length);
+}
+
 function valid(v: unknown, scope: string, kind: OperationKind): v is PendingOperation {
   if (!object(v) || v.version !== 1 || v.scope !== scope || v.kind !== kind || !uuid(v.key) || !object(v.body)) return false;
   const b = v.body;
@@ -95,7 +116,7 @@ function valid(v: unknown, scope: string, kind: OperationKind): v is PendingOper
     && (b.method === 'cash' || b.method === 'transfer')
     && (b.transfer_reference === undefined || b.transfer_reference === null || typeof b.transfer_reference === 'string');
   const allowed = ['version','scope','kind','key','body','quote'];
-  if (kind === 'create' && 'relationship' in v) {
+  if ('relationship' in v) {
     const r = v.relationship;
     if (!object(r) || !keys(r, ['retailer','binding']) || !text(r.retailer) || !text(r.binding)) return false;
     allowed.push('relationship');
@@ -106,7 +127,10 @@ function valid(v: unknown, scope: string, kind: OperationKind): v is PendingOper
     && b.items.every(i => object(i) && keys(i, ['sellable_unit_id','sku_code','quantity'])
       && text(i.sellable_unit_id) && (i.sku_code === undefined || text(i.sku_code))
       && typeof i.quantity === 'number' && Number.isSafeInteger(i.quantity) && i.quantity > 0)
-    && (kind !== 'create' || matchesCreate(v.quote, b.items));
+    && (kind === 'create' ? matchesCreate(v.quote, b.items)
+      : v.quote.signature_version === 'P3'
+        ? 'relationship' in v && matchesReplacement(v.quote, JSON.parse(scope).at(-1), b.items)
+        : !('relationship' in v));
 }
 export const retentionError = 'The original request cannot be safely retained or read in this browser. Do not submit another copy. Reopen this tab or contact support to check the result.';
 export function readPending(scope: string | null, kind: OperationKind): { value: PendingOperation | null; error: string } {

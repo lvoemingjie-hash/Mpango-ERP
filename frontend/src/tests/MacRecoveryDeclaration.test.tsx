@@ -14,7 +14,7 @@ function page() { return render(<MemoryRouter initialEntries={['/client/orders/o
 beforeEach(() => {
   vi.resetAllMocks();sessionStorage.clear();localStorage.clear();
   useAuthStore.setState({ accessToken: 'synthetic-session', user: { id: 'actor-one', tenant_id: 'tenant-one', tenant_schema: 't_one', full_name: 'Synthetic', email: null, roles: ['retailer_operator'], permissions: ['client:payments:declare','client:orders:read'] }, tenantCode: 'PORTAL', retailerPortalCode: 'PORTAL' });
-  vi.mocked(clientOrderService.getById).mockResolvedValue({ data: { data: { id: 'order-one', currency: 'KES' } } } as never);
+  vi.mocked(clientOrderService.getById).mockResolvedValue({ data: { data: { id: 'order-one', currency: 'KES', status: 'CONFIRMED' } } } as never);
 });
 describe('Mac declaration refresh recovery', () => {
   it('BASE B2: remount recovers the original amount and key after a lost response', async () => {
@@ -57,10 +57,11 @@ describe('Mac declaration recovery controls', () => {
     const sent = vi.mocked(submitDeclaration).mock.calls[0];
     expect(sent[1]).toEqual({ declared_amount: '9007199254740993.1250', method: 'transfer', transfer_reference: 'SYNTHETIC-REF' });
     first.unmount(); const second = page();
-    expect(screen.getByLabelText(/Amount/)).toHaveValue('9007199254740993.1250');
+    expect(screen.queryByDisplayValue('9007199254740993.1250')).toBeNull();
+    expect(await screen.findByLabelText(/Amount/)).toHaveValue('9007199254740993.1250');
     expect(screen.getByLabelText(/Amount/)).toBeDisabled();
     expect(screen.getByLabelText('Transfer Reference')).toBeDisabled();
-    fireEvent.click(screen.getByRole('button', { name: 'Recover original declaration' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Recover original declaration' }));
     await screen.findByText('Recovered declaration');
     expect(vi.mocked(submitDeclaration).mock.calls[1]).toEqual(sent);
     expect(Object.keys(sessionStorage)).toEqual([]);
@@ -95,7 +96,7 @@ describe('Mac declaration recovery controls', () => {
   it.each([401, 403])('recovery reaches current backend authorization and preserves the request after %s', async status => {
     vi.mocked(submitDeclaration).mockRejectedValueOnce(new Error('lost')).mockRejectedValue({ response: { status } });
     const first = page(); await submitOriginal(); await screen.findByRole('button', { name: 'Recover original declaration' }); first.unmount(); page();
-    fireEvent.click(screen.getByRole('button', { name: 'Recover original declaration' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Recover original declaration' }));
     await waitFor(() => expect(submitDeclaration).toHaveBeenCalledTimes(2));
     expect(vi.mocked(submitDeclaration).mock.calls[1]).toEqual(vi.mocked(submitDeclaration).mock.calls[0]);
     expect(screen.queryByText('Recovered declaration')).not.toBeInTheDocument();
@@ -108,13 +109,13 @@ describe('Mac declaration recovery controls', () => {
     fireEvent.change(screen.getByLabelText('Transfer Reference'), { target: { value: '   ' } });
     fireEvent.submit(screen.getByRole('button', { name: 'Submit Declaration' }).closest('form')!);
     await screen.findByText('Enter the transfer reference from your payment record.'); expect(submitDeclaration).not.toHaveBeenCalled();
-    first.unmount(); vi.mocked(clientOrderService.getById).mockResolvedValue({ data: { data: { currency: null } } } as never); page();
+    first.unmount(); vi.mocked(clientOrderService.getById).mockResolvedValue({ data: { data: { id: 'order-one', status: 'CONFIRMED', currency: null } } } as never); page();
     await screen.findByText(/Currency unavailable/);
     expect(screen.getByRole('button', { name: 'Submit Declaration' })).toBeDisabled();
     expect(submitDeclaration).not.toHaveBeenCalled();
   });
   it('shows UGX from the server and transmits a cash amount unchanged', async () => {
-    vi.mocked(clientOrderService.getById).mockResolvedValue({ data: { data: { currency: 'UGX' } } } as never);
+    vi.mocked(clientOrderService.getById).mockResolvedValue({ data: { data: { id: 'order-one', status: 'CONFIRMED', currency: 'UGX' } } } as never);
     vi.mocked(submitDeclaration).mockRejectedValue(new Error('lost')); page();
     fireEvent.change(await screen.findByLabelText('Amount (UGX)'), { target: { value: '5000' } });
     fireEvent.click(screen.getByRole('button', { name: 'Submit Declaration' }));
@@ -126,8 +127,8 @@ describe('Mac declaration recovery controls', () => {
     const first = page(); await submitOriginal(); await screen.findByRole('button', { name: 'Recover original declaration' }); first.unmount();
     const original = vi.mocked(submitDeclaration).mock.calls[0];
     const key = Object.keys(sessionStorage)[0]; const record = JSON.parse(sessionStorage.getItem(key)!); record.currency = null; sessionStorage.setItem(key, JSON.stringify(record));
-    vi.mocked(clientOrderService.getById).mockResolvedValue({ data: { data: { currency: null } } } as never);
-    page(); fireEvent.click(screen.getByRole('button', { name: 'Recover original declaration' }));
+    vi.mocked(clientOrderService.getById).mockResolvedValue({ data: { data: { id: 'order-one', status: 'CONFIRMED', currency: null } } } as never);
+    page(); fireEvent.click(await screen.findByRole('button', { name: 'Recover original declaration' }));
     await screen.findByText('Recovered declaration');
     expect(vi.mocked(submitDeclaration).mock.calls[1]).toEqual(original);
   });
@@ -167,4 +168,71 @@ it('distinguishes input rejection from unknown result and only rotates on an exp
   expect(calls[1][2]).not.toBe(calls[0][2]);
   expect(calls[1][1].declared_amount).toBe('10.00');
   expect(screen.queryByRole('button', { name: 'Edit rejected input and start a new declaration' })).not.toBeInTheDocument();
+});
+
+describe('Cancelled order declarations', () => {
+  const cancelled = { data: { data: { id: 'order-one', status: 'CANCELLED', currency: 'KES' } } } as never;
+
+  it('checks the order again before a new POST from an open form', async () => {
+    page();
+    await screen.findByLabelText('Amount (KES)');
+    vi.mocked(clientOrderService.getById).mockResolvedValue(cancelled);
+    await submitOriginal();
+    await screen.findByText(/contact your supplier/i);
+    expect(submitDeclaration).not.toHaveBeenCalled();
+    expect(screen.queryByLabelText(/Amount/)).toBeNull();
+    expect(sessionStorage.length).toBe(0);
+  });
+
+  it.each([undefined, 'FUTURE'])('does not submit on unknown status %s', async status => {
+    vi.mocked(clientOrderService.getById).mockResolvedValue({ data: { data: { id: 'order-one', status, currency: 'KES' } } } as never);
+    page();
+    await screen.findByText(/Unable to verify access/);
+    expect(screen.queryByRole('button', { name: 'Submit Declaration' })).toBeNull();
+    expect(submitDeclaration).not.toHaveBeenCalled();
+  });
+
+  it('retains an uncommitted request after an explicit recovery conflict without offering another payment', async () => {
+    vi.mocked(submitDeclaration).mockRejectedValueOnce(new Error('lost')).mockRejectedValueOnce({
+      response: { status: 409, data: { code: 'DECLARATION_ORDER_CANCELLED', message: 'private-text' } },
+    });
+    const first = page();
+    await submitOriginal();
+    await screen.findByText(/try again later/i);
+    const raw = sessionStorage.getItem(sessionStorage.key(0)!);
+    first.unmount();
+    vi.mocked(clientOrderService.getById).mockResolvedValue(cancelled);
+    page();
+    const recover = await screen.findByRole('button', { name: 'Recover original declaration' });
+    expect(screen.queryByLabelText(/Amount/)).toBeNull();
+    expect(submitDeclaration).toHaveBeenCalledTimes(1);
+    fireEvent.click(recover);
+    await waitFor(() => expect(recover).not.toBeInTheDocument());
+    const calls = vi.mocked(submitDeclaration).mock.calls;
+    expect(calls).toHaveLength(2);
+    expect(calls[1]).toEqual(calls[0]);
+    expect(screen.queryByText(/private-text/)).toBeNull();
+    expect(screen.getByText(/contact your supplier/i)).toBeInTheDocument();
+    expect(sessionStorage.getItem(sessionStorage.key(0)!)).toEqual(raw);
+  });
+
+  it('hides the prior transfer while checking access and after a late response for a different portal', async () => {
+    vi.mocked(submitDeclaration).mockRejectedValue(new Error('lost'));
+    const first = page();
+    await submitOriginal('22.17', true);
+    await screen.findByText(/try again later/i);
+    first.unmount();
+    let release!: (value: never) => void;
+    vi.mocked(clientOrderService.getById).mockReturnValueOnce(new Promise(resolve => { release = resolve; }))
+      .mockRejectedValue({ response: { status: 403 } });
+    page();
+    expect(screen.queryByDisplayValue('SYNTHETIC-REF')).toBeNull();
+    act(() => useAuthStore.setState({ retailerPortalCode: 'OTHER' }));
+    await act(async () => release(cancelled));
+    await screen.findByText(/Unable to verify access/);
+    expect(screen.queryByDisplayValue('SYNTHETIC-REF')).toBeNull();
+    expect(screen.queryByDisplayValue('22.17')).toBeNull();
+    expect(screen.queryByText(/contact your supplier/i)).toBeNull();
+    expect(submitDeclaration).toHaveBeenCalledTimes(1);
+  });
 });

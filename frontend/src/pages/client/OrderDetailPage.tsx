@@ -6,6 +6,7 @@ import { normalizeApiError } from '@/utils/errorHandling';
 import { formatMoney } from '@/utils/printFormat';
 import { useAuthStore } from '@/stores/authStore';
 import { can, CLIENT_PERMISSIONS } from '@/utils/permissions';
+import { operationScope, readPending } from '@/utils/pendingClientOperation';
 import type { ClientOrder } from '@/types/client';
 import { OrderNegotiationPanel } from '@/components/orders/OrderNegotiationPanel';
 
@@ -19,6 +20,12 @@ const STATUS_BADGE: Record<string, { label: string; className: string }> = {
 
 export function OrderDetailPage() {
   const { orderId } = useParams<{ orderId: string }>();
+  const { sessionGeneration, user, retailerPortalCode, tenantCode } = useAuthStore();
+  const scope = [sessionGeneration, user?.id, user?.tenant_id, retailerPortalCode || tenantCode, orderId];
+  return <OrderDetail key={JSON.stringify(scope)} orderId={orderId} />;
+}
+
+function OrderDetail({ orderId }: { orderId?: string }) {
   const navigate = useNavigate();
   const user = useAuthStore((s) => s.user);
   const [order, setOrder] = useState<ClientOrder | null>(null);
@@ -32,8 +39,10 @@ export function OrderDetailPage() {
     setError(null);
     try {
       const res = await clientOrderService.getById(orderId);
+      if (res.data.data.id !== orderId) throw new Error('Order mismatch');
       setOrder(res.data.data);
     } catch (error) {
+      setOrder(null);
       const status = (error as { response?: { status?: number } }).response?.status;
       setError(status === 404 ? 'Order not found.' : status === 403 ? 'Your account cannot access this order.' : 'Could not load this order. Please retry.');
     } finally {
@@ -83,7 +92,9 @@ export function OrderDetailPage() {
   // Navigation discoverability only: the declare route and its
   // client:payments:declare admission stay the permission boundary; the
   // backend remains the final arbiter of whether a declaration is accepted.
-  const canDeclare = can(user, CLIENT_PERMISSIONS.PAYMENTS_DECLARE);
+  const mayDeclare = can(user, CLIENT_PERMISSIONS.PAYMENTS_DECLARE);
+  const canDeclare = mayDeclare && order && !cancelling && !error
+    && ['CREATED', 'CONFIRMED', 'DELIVERED', 'RETURNED'].includes(order.status);
 
   if (loading) {
     return (
@@ -164,6 +175,13 @@ export function OrderDetailPage() {
             Print order
           </Link>
         </div>
+        {order.status === 'CANCELLED' && mayDeclare && (
+          <p className="no-print mt-2 text-sm text-gray-700">
+            This order was cancelled. If you already paid, contact your supplier. Do not pay again.
+            {readPending(operationScope('declare', order.id), 'declare').value &&
+              <Link className="ml-2 underline" to={`/client/orders/${order.id}/declare`}>Check original declaration</Link>}
+          </p>
+        )}
         {canDeclare && <p className="no-print mt-2 text-xs text-gray-500">
           Declare Payment only submits a declaration. The supplier books it only
           after confirming receipt offline — never record the same payment twice.

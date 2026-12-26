@@ -1,8 +1,9 @@
 /** Retailer payment declaration submission (DC-12R1-S3-S2B-I2B). */
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { clientOrderService } from '@/services/clientOrderService';
 import { submitDeclaration } from '@/services/declarationService';
+import { can, CLIENT_PERMISSIONS } from '@/utils/permissions';
 import { useAuthStore } from '@/stores/authStore';
 import { operationScope, ownsOperation, readPending, savePending, clearPending, retentionError } from '@/utils/pendingClientOperation';
 import type { PendingOperation } from '@/utils/pendingClientOperation';
@@ -30,11 +31,25 @@ function neutralDeclarationError(err: unknown): string {
   return 'We could not submit your declaration right now. Please try again later.';
 }
 
+const cancelledMessage = 'This order was cancelled. If you already paid, contact your supplier. Do not pay again.';
+
+async function checkOrder(orderId: string) {
+  const { data: { data: order } } = await clientOrderService.getById(orderId);
+  if (order.id !== orderId || !['CREATED', 'CONFIRMED', 'DELIVERED', 'RETURNED', 'CANCELLED'].includes(order.status)) {
+    throw new Error('Order unavailable');
+  }
+  return {
+    cancelled: order.status === 'CANCELLED',
+    currency: order.currency === 'KES' || order.currency === 'UGX' ? order.currency : null,
+  };
+}
+
 export default function DeclarePaymentPage() {
   const { orderId = '' } = useParams<{ orderId: string }>();
   const auth = useAuthStore();
   const scope = operationScope('declare', orderId);
-  return <DeclarationForm key={`${scope}:${auth.sessionGeneration}`} orderId={orderId} scope={scope} generation={auth.sessionGeneration} />;
+  const permitted = can(auth.user, CLIENT_PERMISSIONS.PAYMENTS_DECLARE) && can(auth.user, CLIENT_PERMISSIONS.ORDERS_READ);
+  return <DeclarationForm key={`${scope}:${auth.sessionGeneration}:${permitted}`} orderId={orderId} scope={scope} generation={auth.sessionGeneration} />;
 }
 
 function DeclarationForm({ orderId, scope, generation }: { orderId: string; scope: string | null; generation: number }) {
@@ -44,20 +59,21 @@ function DeclarationForm({ orderId, scope, generation }: { orderId: string; scop
   const [pending, setPending] = useState(initial);
   const original = useRef(initial);
   const mounted = useRef(true);
-  const owns = () => mounted.current && ownsOperation('declare', orderId, scope, generation);
-  const [currency, setCurrency] = useState<string | null>(null);
-  const [currencyLoaded, setCurrencyLoaded] = useState(false);
-  const [currencyAttempt, setCurrencyAttempt] = useState(0);
+  const owns = useCallback(() => mounted.current && can(useAuthStore.getState().user, CLIENT_PERMISSIONS.ORDERS_READ)
+    && ownsOperation('declare', orderId, scope, generation),
+    [orderId, scope, generation]);
+  const [verified, setVerified] = useState<Awaited<ReturnType<typeof checkOrder>> | null>(null);
+  const [unavailable, setUnavailable] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const currency = verified?.currency;
   useEffect(() => {
     mounted.current = true;
     let active = true;
-    setCurrencyLoaded(false);
-    if (owns()) clientOrderService.getById(orderId).then(res => {
-      if (active && owns()) setCurrency(res.data.data.currency === 'KES' || res.data.data.currency === 'UGX' ? res.data.data.currency : null);
-    }).catch(() => { if (active && owns()) setCurrency(null); })
-      .finally(() => { if (active && owns()) setCurrencyLoaded(true); });
+    if (owns()) checkOrder(orderId).then(order => {
+      if (active && owns()) setVerified(order);
+    }).catch(() => { if (active && owns()) setUnavailable(true); });
     return () => { active = false; mounted.current = false; };
-  }, [orderId, currencyAttempt]);
+  }, [orderId, attempt, owns]);
   const [amount, setAmount] = useState(initial?.body.declared_amount || '');
   const [method, setMethod] = useState<'cash' | 'transfer'>(initial?.body.method || 'cash');
   const [transferRef, setTransferRef] = useState(initial?.body.transfer_reference || '');
@@ -73,7 +89,8 @@ function DeclarationForm({ orderId, scope, generation }: { orderId: string; scop
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (submittingRef.current || completed || !owns() || retained.error || !scope) return;
-    if (!original.current && (!currencyLoaded || !currency)) {
+    if (unavailable || !verified || (verified.cancelled && !original.current)) return;
+    if (!original.current && !currency) {
       setError('The order currency must be verified before a new declaration.'); return;
     }
     if (!original.current && (!/^\d+(\.\d+)?$/.test(amount) || !/[1-9]/.test(amount))) {
@@ -87,11 +104,19 @@ function DeclarationForm({ orderId, scope, generation }: { orderId: string; scop
       currency: currency === 'KES' || currency === 'UGX' ? currency : null,
       body: { declared_amount: amount, method, ...(method === 'transfer' ? { transfer_reference: transferRef.trim() } : {}) },
     };
-    try { savePending(saved); }
-    catch { setError(retentionError); return; }
-    original.current = saved; setPending(saved);
     submittingRef.current = true; setLoading(true); setError(''); setRejected(false);
     try {
+      // The order may have been replaced since the form was opened.
+      const current = await checkOrder(orderId).catch(() => null);
+      if (!owns()) return;
+      if (!current) { setUnavailable(true); return; }
+      setVerified(current);
+      if (!original.current) {
+        if (current.cancelled || !current.currency || current.currency !== currency) return;
+        try { savePending(saved); }
+        catch { setError(retentionError); return; }
+        original.current = saved; setPending(saved);
+      }
       // Even legacy-currency recovery must reach the existing authenticated
       // backend with the original exact body. Browser state cannot approve it.
       const response = await submitDeclaration(orderId, saved.body, saved.key);
@@ -105,8 +130,16 @@ function DeclarationForm({ orderId, scope, generation }: { orderId: string; scop
       navigate(`/client/orders/${orderId}`);
     } catch (err: unknown) {
       if (!owns()) return;
-      setError(neutralDeclarationError(err));
       const status = (err as { response?: { status?: number } })?.response?.status;
+      if (status === 401 || status === 403 || status === 404) {
+        setUnavailable(true); return;
+      }
+      const data = (err as { response?: { data?: { code?: string; error?: { code?: string } } } }).response?.data;
+      if (status === 409 && (data?.code ?? data?.error?.code) === 'DECLARATION_ORDER_CANCELLED') {
+        setVerified({ cancelled: true, currency: currency ?? null });
+        setError(cancelledMessage); return;
+      }
+      setError(neutralDeclarationError(err));
       // Only explicit input rejection permits a user-chosen fresh operation.
       // A conflict, access failure or lost response never silently rotates it.
       setRejected(status === 400 || status === 422);
@@ -116,21 +149,45 @@ function DeclarationForm({ orderId, scope, generation }: { orderId: string; scop
     }
   };
   const startNew = () => {
-    if (!owns() || !original.current || !rejected) return;
+    if (!owns() || !verified || verified.cancelled || unavailable || !original.current || !rejected) return;
     try { clearPending(original.current); }
     catch { setError(retentionError); return; }
     original.current = null; setPending(null); setRejected(false); setError('');
     idempotencyKeyRef.current = crypto.randomUUID();
   };
-  const locked = Boolean(pending) || loading || completed;
+  const retryCheck = () => {
+    setVerified(null); setUnavailable(false); setAttempt(n => n + 1);
+  };
+  if (!owns() || unavailable) {
+    return <div role="alert">Unable to verify access to this order.
+      {pending && <button type="button" disabled>Recover original declaration</button>}
+      {owns() && <button type="button" onClick={retryCheck}>Check order access</button>}
+    </div>;
+  }
+  // Never paint a retained body until the scoped GET has verified this order.
+  if (!verified && pending) return <p role="status">Checking order access…</p>;
+  if (verified?.cancelled) {
+    return <div className="p-4 space-y-4">
+      <p role="alert">{cancelledMessage}</p>
+      {pending && !completed && error !== cancelledMessage && (
+        <form onSubmit={handleSubmit}>
+          <p>Check whether your original declaration was recorded. No new declaration can be made.</p>
+          <button type="submit" disabled={loading} className="btn-primary">Recover original declaration</button>
+        </form>
+      )}
+      {error && error !== cancelledMessage && <p>Could not verify the original declaration. Contact your supplier.</p>}
+      <button type="button" onClick={() => navigate(`/client/orders/${orderId}`)}>View order</button>
+    </div>;
+  }
+  const locked = !verified || Boolean(pending) || loading || completed;
   return (
     <div className="min-h-screen bg-gray-50 p-4">
       <h1 className="text-lg font-semibold text-gray-900 mb-4">Declare Payment</h1>
       <p className="text-sm text-gray-500 mb-4 break-all">Order: {orderId}</p>
-      <p className="text-sm text-gray-600 mb-4">Record money you have already paid. Your supplier must verify receipt; a declaration is not a confirmed payment.</p>
+      {verified && <p className="text-sm text-gray-600 mb-4">Record money you have already paid. Your supplier must verify receipt; a declaration is not a confirmed payment.</p>}
       {pending && !completed && <p role="status" className="mb-4 text-sm text-amber-800">The original declaration is retained in this tab. Its result needs checking. Recover it below without changing the amount or submitting another copy.</p>}
-      {!currency && !pending && <p className="mb-3 text-sm text-amber-800">{currencyLoaded ? 'Currency unavailable. Ask your supplier to verify this order.' : 'Checking order currency…'}
-        <button type="button" onClick={() => setCurrencyAttempt(n => n + 1)} className="ml-2 underline">Retry currency check</button></p>}
+      {!currency && !pending && <p className="mb-3 text-sm text-amber-800">{verified ? 'Currency unavailable. Ask your supplier to verify this order.' : 'Checking order currency…'}
+        <button type="button" disabled={!verified} onClick={retryCheck} className="ml-2 underline">Retry currency check</button></p>}
       <form onSubmit={handleSubmit} className="bg-white rounded-xl shadow p-6 space-y-4">
         {(error || retained.error) && <div role="alert" className="bg-red-50 text-red-700 text-sm p-3 rounded">{error || retained.error}</div>}
         <div>

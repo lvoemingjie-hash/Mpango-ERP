@@ -211,3 +211,11 @@ it.each([
   expect(screen.getByRole('button', { name: 'Retry order' })).toBeEnabled();
   expect(clientOrderService.create).not.toHaveBeenCalled();
 });
+
+it('does not invite new declarations on a cancelled order even with permission', async () => {
+  useAuthStore.setState({ user: userWith(['client:payments:read', 'client:payments:declare']) });
+  await mountOrderDetail({ ...orderFixture(), status: 'CANCELLED' });
+  expect(screen.queryByRole('link', { name: 'Declare Payment' }), 'CANCELLED_DECLARE_LINK').toBeNull();
+  expect(screen.queryByText(/only submits a declaration/i)).toBeNull();
+  expect(screen.getByText(/contact your supplier/i)).toBeInTheDocument();
+});

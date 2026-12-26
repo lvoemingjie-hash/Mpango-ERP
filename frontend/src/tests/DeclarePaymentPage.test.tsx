@@ -7,7 +7,7 @@ vi.mock('@/services/clientOrderService', () => ({ clientOrderService: { getById:
 beforeEach(() => {
   sessionStorage.clear(); localStorage.clear();
   useAuthStore.setState({ accessToken: 'synthetic-session', user: { id: 'actor-one', tenant_id: 'tenant-one', tenant_schema: 't_one', full_name: 'Synthetic', email: null, roles: ['retailer_operator'], permissions: ['client:payments:declare','client:orders:read'] }, tenantCode: 'PORTAL', retailerPortalCode: 'PORTAL' });
-  vi.mocked(clientOrderService.getById).mockResolvedValue({ data: { data: { id: ORDER_ID, currency: 'KES' } } } as never);
+  vi.mocked(clientOrderService.getById).mockResolvedValue({ data: { data: { id: ORDER_ID, currency: 'KES', status: 'CONFIRMED' } } } as never);
 });
 
 const ORDER_ID = 'order-abc-123';

@@ -130,6 +130,13 @@ class PaymentDeclarationService:
                 f"Order with ID '{order_id}' not found for this relationship",
             )
 
+        # Cancellation or replacement may have held the order while the
+        # request waited. Recheck the relationship before returning even a
+        # historical receipt. This is a plain read, not a second row lock.
+        await self._verify_binding_exists(
+            db, wholesaler_id=wholesaler_id, retailer_id=retailer_id
+        )
+
         # Validate the original Decimal before either replay acceptance or the
         # first NUMERIC(12,2) INSERT can discard its currency precision.
         currency = getattr(order, "currency_snapshot", None)
@@ -167,6 +174,14 @@ class PaymentDeclarationService:
                 status.HTTP_409_CONFLICT,
                 "DECLARATION_IDEMPOTENCY_KEY_CONFLICT",
                 "Declaration idempotency key was already used with a different request",
+            )
+
+        # Only an exact committed replay above survives cancellation.
+        if order.status == OrderState.CANCELLED:
+            raise _declaration_error(
+                status.HTTP_409_CONFLICT,
+                "DECLARATION_ORDER_CANCELLED",
+                "This order was cancelled. If you already paid, contact your supplier.",
             )
 
         # A legacy record may be replayed read-only without inventing its
@@ -510,6 +525,8 @@ class PaymentDeclarationService:
             .where(OrderModel.is_deleted == False)  # noqa: E712
             .where(OrderModel.retailer_id == retailer_id)
             .where(OrderModel.wholesaler_id == wholesaler_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
         )
         return result.scalar_one_or_none()
 

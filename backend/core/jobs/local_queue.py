@@ -611,6 +611,45 @@ class LocalJobQueue(JobQueue):
             self.state = QueueState.INCOMPLETE
             raise JobQueueNotAccepting('JOB_QUEUE_OWNER_LOST') from None
 
+    def _locally_accepting(self):
+        return (
+            self.running and self.state == QueueState.ACCEPTING
+            and self._stop_task is None and not self._owner_lost
+            and self._generation_claimed and self._owner_backend is not None
+            and self._owner_connection is not None
+            and not self._owner_connection.closed and not self._owner_connection.invalidated
+            and (self._planned_reboot_handoff is None or self._planned_reboot_complete)
+            and self._monitor is not None and len(self.workers) == self.max_workers > 0
+            and all(not t.done() and not t.cancelling() for t in [self._monitor, *self.workers])
+        )
+
+    async def admission_ready(self) -> bool:
+        """Observe, never acquire. Do not share the owner's transaction or publish a receipt."""
+        if not self._locally_accepting():
+            return False
+        marker = await asyncio.to_thread(self._read_generation)
+        if not isinstance(marker, dict) or not (
+            marker.get('generation') == self._generation
+            and marker.get('state') == QueueState.ACCEPTING.value
+            and marker.get('owner_backend') == self._owner_backend
+            and marker.get('closed') is False
+        ):
+            return False
+        async with async_engine.connect() as conn:
+            fact = (await conn.execute(text("""
+                SELECT payload FROM public.sys_jobs
+                WHERE id = :owner_row AND job_name = :owner_name
+                  AND status = 'completed' AND NOT is_deleted
+                  AND EXISTS (
+                    SELECT 1 FROM pg_locks
+                    WHERE locktype = 'advisory' AND mode = 'ExclusiveLock' AND granted
+                      AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+                      AND pid = :pid AND classid = :a AND objid = :b AND objsubid = 2
+                  )
+            """), dict(owner_row=OWNER_ROW_ID, owner_name=OWNER_ROW_NAME,
+                       pid=self._owner_backend, a=OWNER_KEYS[0], b=OWNER_KEYS[1]))).scalar_one_or_none()
+        return fact == marker and self._locally_accepting()
+
     async def _watch_owner(self):
         try:
             while self.running:

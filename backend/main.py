@@ -22,6 +22,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.openapi.utils import get_openapi
+from fastapi.responses import JSONResponse
 
 from api.app import configure_app
 from core.config import validate_startup_config
@@ -111,6 +112,9 @@ async def lifespan(app: FastAPI):
 
     # Signal handling belongs to the ASGI host.
 
+    if getattr(app.state, "startup_ready", None) is _startup_ready and (not _assembled(app) or not await _contract_ready()):
+        raise RuntimeError("Startup contract not satisfied")
+
     # S4-A: Initialize and start job queue
     global _job_queue, _shutdown_task, _shutdown_loop, _shutdown_event
     if _shutdown_task is not None and not _shutdown_task.done():
@@ -140,11 +144,13 @@ async def lifespan(app: FastAPI):
         register_resolver(db_resolver)
         logger.info("DbAssetResolver registered for tenant asset resolution")
 
+        app.state.admitting = _job_queue
         yield
     except BaseException as error:
         primary_error = error
         raise
     finally:
+        app.state.admitting = None
         app.state.opening_stock_epoch = None
         logger.info("Mpango ERP Backend shutting down")
         try:
@@ -202,8 +208,90 @@ def custom_openapi():
 app.openapi = custom_openapi
 
 
-# Configure middleware and routers per Boot Contract layering
+def _assembled(application: FastAPI) -> bool:
+    from api.middleware.idempotency import IdempotencyMiddleware
+    from api.v1.pack_catalog_boundary import catalog_page, catalog_detail, order_prices
+    from api.v1.pack_transaction_boundary import _DECISIONS, _TransactionCache
+
+    if len(_DECISIONS) != 10:
+        return False
+    expected = {("POST", path): handler for path, (_, handler) in _DECISIONS.items()}
+    expected.update({
+        ("GET", "/api/v1/client/products"): catalog_page,
+        ("GET", "/api/v1/client/products/{product_id}"): catalog_detail,
+        ("GET", "/api/v1/pricing/prices"): order_prices,
+    })
+    found = {}
+    for route in application.routes:
+        for method in route.methods or ():
+            slot = method, route.path
+            if slot in expected:
+                if (slot in found or route.methods != {method}
+                        or route.endpoint is not expected[slot]
+                        or route.dependant.call is not expected[slot]):
+                    return False
+                found[slot] = route.path_regex
+    caches = [layer for layer in application.user_middleware
+              if layer.cls in (IdempotencyMiddleware, _TransactionCache)]
+    return (found.keys() == expected.keys() and len(caches) == 1
+            and caches[0].cls is _TransactionCache
+            and caches[0].kwargs.get("decisions") == tuple(found["POST", p] for p in _DECISIONS))
+
+
+async def _contract_ready() -> bool:
+    from scripts.runtime_readiness_gate import evaluate_contract
+
+    return not await asyncio.to_thread(
+        evaluate_contract, settings.DATABASE_URL, settings.DEFAULT_TENANT_SCHEMA
+    )
+
+
+async def _startup_ready(application: FastAPI) -> bool:
+    # The local flag is necessary but never sufficient, even between monitor ticks.
+    queue = getattr(application.state, "admitting", None)
+    if queue is None or queue is not _job_queue or _shutdown_task is not None:
+        return False
+    try:
+        if not _assembled(application) or not await _contract_ready():
+            return False
+        return (await queue.admission_ready() and queue is _job_queue
+                and application.state.admitting is queue
+                and _shutdown_task is None and not _shutdown_event.is_set())
+    except Exception:
+        logger.warning("Unable to verify startup readiness")
+        return False
+
+
+def _admit(app):
+    """Outer admission precedes cache lookup. Already admitted requests drain normally."""
+    from api.v1.health import _check_redis
+
+    async def dispatch(scope, receive, send):
+        if scope["type"] == "http" and scope["method"] not in {"GET", "HEAD", "OPTIONS"}:
+            if ((await _check_redis())["status"] != "healthy"
+                    or not await _startup_ready(scope["app"])):
+                response = JSONResponse({"code": "SERVICE_NOT_READY"}, status_code=503,
+                                        headers={"Cache-Control": "no-store"})
+                return await response(scope, receive, send)
+        await app(scope, receive, send)
+
+    return dispatch
+
+
+def _install_boundaries(application: FastAPI) -> None:
+    from api.v1.pack_transaction_boundary import install_transaction_candidate
+    from api.v1.pack_catalog_boundary import install_catalog_candidate
+
+    install_transaction_candidate(application)
+    install_catalog_candidate(application)
+    if not _assembled(application):
+        raise RuntimeError("Incomplete transaction or catalog assembly")
+    application.state.startup_ready = _startup_ready
+    application.add_middleware(_admit)
+
+
 configure_app(app, settings)
+_install_boundaries(app)
 
 
 # Root endpoint

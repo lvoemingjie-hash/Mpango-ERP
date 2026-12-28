@@ -5,13 +5,13 @@ S2-4: Kubernetes-style health probes with deep dependency checks.
 
 Provides:
 - /healthz - Liveness probe (process alive check)
-- /readyz - Readiness probe (DB + Redis connectivity)
+- /readyz - Readiness probe (DB + Redis + application admission)
 - /health, /health/live, /health/ready - Legacy aliases
 """
 from datetime import datetime
 from typing import Optional
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, Request, status
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import text
@@ -73,9 +73,9 @@ async def liveness_probe():
         503: {"description": "Service is not ready"}
     },
     summary="Kubernetes readiness probe",
-    description="Checks if service is ready to accept traffic (DB + Redis checks)."
+    description="Checks if service is ready to accept traffic (DB, Redis and application admission)."
 )
-async def readiness_probe():
+async def readiness_probe(request: Request):
     """
     S2-4: Kubernetes readiness probe endpoint.
 
@@ -100,6 +100,12 @@ async def readiness_probe():
     redis_status = await _check_redis()
     checks["redis"] = redis_status
     if redis_status["status"] != "healthy":
+        overall_status = "unhealthy"
+
+    check = getattr(request.app.state, "startup_ready", None)
+    ready = check is not None and await check(request.app)
+    checks["admission"] = {"status": "healthy" if ready else "unhealthy"}
+    if not ready:
         overall_status = "unhealthy"
 
     response = ReadinessStatus(
@@ -178,7 +184,7 @@ async def liveness_check():
     summary="Readiness check (legacy)",
     description="Checks if service is ready to accept traffic. Prefer /readyz for new implementations."
 )
-async def readiness_check():
+async def readiness_check(request: Request):
     """
     Kubernetes readiness probe endpoint (legacy).
 
@@ -190,7 +196,7 @@ async def readiness_check():
 
     Prefer /readyz for new implementations.
     """
-    return await readiness_probe()
+    return await readiness_probe(request)
 
 
 async def _check_database() -> dict:

@@ -47,13 +47,13 @@ jobs:
           - shard: runtime-a
             job-timeout-minutes: 50
             pytest-timeout: 40m
-            expected-files: "102"
-            expected-nodes: "1767"
+            expected-files: "121"
+            expected-nodes: "2061"
           - shard: runtime-b
             job-timeout-minutes: 25
             pytest-timeout: 18m
-            expected-files: "96"
-            expected-nodes: "1687"
+            expected-files: "97"
+            expected-nodes: "1695"
           - shard: topology
             job-timeout-minutes: 35
             pytest-timeout: 25m
@@ -62,8 +62,8 @@ jobs:
           - shard: invariants-jwt
             job-timeout-minutes: 30
             pytest-timeout: 25m
-            expected-files: "23"
-            expected-nodes: "421"
+            expected-files: "28"
+            expected-nodes: "492"
           - shard: task-managed-pg
             job-timeout-minutes: 20
             pytest-timeout: 13m
@@ -372,7 +372,7 @@ jobs:
             exit 1
           fi
           # Fixed reviewed product objects are the whole-source authority.
-          if ! python tools/ci/prepare_test_evidence.py verify-reuse --coverage docs/releases/mvp-20261031/VERIFICATION-COVERAGE.json --repo-root . --approved-ref 974ab736824be0444549c7e18ced1049cb53b233 --result-file "$RUNNER_TEMP/reuse-result.json" > "$RUNNER_TEMP/reuse.log" 2>&1; then
+          if ! python tools/ci/prepare_test_evidence.py verify-reuse --coverage docs/releases/mvp-20261031/VERIFICATION-COVERAGE.json --repo-root . --approved-ref 590e63f2b6e7e94c300269e731919c2c1862f824 --result-file "$RUNNER_TEMP/reuse-result.json" > "$RUNNER_TEMP/reuse.log" 2>&1; then
             echo "verify-reuse REFUSED"
             exit 1
           fi

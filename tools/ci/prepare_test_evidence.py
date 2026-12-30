@@ -178,7 +178,8 @@ REUSE_664_CURRENT_COLLECTION_FILE_COUNTS = {
 # CTO-AUTH-MVP-B482-FIVE-LEG-REFREEZE-4767-R1-20261207 admits the four December
 # regression nodes (a0fdf1a1/29204f4c runtime-a; b1661bb4 invariants-jwt KES/UGX)
 # measured by the local five-leg collect-only at the b4820cb7 successor.
-CANONICAL_NODEID_SHA256 = {
+# Frozen 048 values for the historical v28 and v29 layers.
+REUSE_048_CANONICAL_NODEID_SHA256 = {
     **REUSE_664_CANONICAL_NODEID_SHA256,
     "runtime-a": "3fb94c28054146283729ac338dd1a987ca4d7920cc3625d4cd62bd6f76f36003",
     "invariants-jwt": "55d3813057ec792f7d6ffa596af4d39828f6363f5c39f92266bc02316909ea3c",
@@ -186,7 +187,7 @@ CANONICAL_NODEID_SHA256 = {
     "topology": "552863f3ff7bf4a7df8b9a5a93c68db71bd2ef046da3c20b8f97d6acdbe87ad1",
     "task-managed-pg": "b43e814ee6b719238a4c8b1f1da8042d65054148e7243604c658ca60f6dae4b9",
 }
-CURRENT_COLLECTION_COUNTS = {
+REUSE_048_CURRENT_COLLECTION_COUNTS = {
     **REUSE_664_CURRENT_COLLECTION_COUNTS,
     "runtime-a": 1767,
     "invariants-jwt": 421,
@@ -194,7 +195,7 @@ CURRENT_COLLECTION_COUNTS = {
     "topology": 819,
     "task-managed-pg": 106,
 }
-CURRENT_ORDERED_NODEID_SHA256 = {
+REUSE_048_CURRENT_ORDERED_NODEID_SHA256 = {
     **REUSE_664_CURRENT_ORDERED_NODEID_SHA256,
     "runtime-a": "5dd3747b57fff791bc8eed9881a0c700025be39074f41384b64d74c226e45e9a",
     "invariants-jwt": "318c00158ce0cd17366fee4a98a2243eefdcee0e5689b9af46fa8174ecae9e99",
@@ -202,12 +203,42 @@ CURRENT_ORDERED_NODEID_SHA256 = {
     "topology": "9cba74eb8dcf5f1d355d06d5265e3511a9c63fb441c832070fbfa6d5fadcdcc2",
     "task-managed-pg": "3f7244255446496481a7ddea70b02be394ee52ccf2372dc15a1e992440a14c3c",
 }
-CURRENT_COLLECTION_FILE_COUNTS = {
+REUSE_048_CURRENT_COLLECTION_FILE_COUNTS = {
     **REUSE_664_CURRENT_COLLECTION_FILE_COUNTS,
     "runtime-a": 102,
     "invariants-jwt": 23,
     "runtime-b": 96,
     "topology": 40,
+    "task-managed-pg": 6,
+}
+
+# 049 ordinary selection, approved for local CI admission only.
+CANONICAL_NODEID_SHA256 = {
+    "runtime-a": "74e409e36cc837b9151d26283a3817ff9f2490f7d9e0b398665815e24ac0a415",
+    "runtime-b": "e43980e93b90c29aef263b30e874b663e1821074c818250bafddc51f7007d3d4",
+    "topology": "552863f3ff7bf4a7df8b9a5a93c68db71bd2ef046da3c20b8f97d6acdbe87ad1",
+    "invariants-jwt": "92f3ccd668067ae66b90f1d688d1e902c885686a96d1e16e91141190026693d7",
+    "task-managed-pg": "b43e814ee6b719238a4c8b1f1da8042d65054148e7243604c658ca60f6dae4b9",
+}
+CURRENT_COLLECTION_COUNTS = {
+    "runtime-a": 2061,
+    "runtime-b": 1695,
+    "topology": 819,
+    "invariants-jwt": 492,
+    "task-managed-pg": 106,
+}
+CURRENT_ORDERED_NODEID_SHA256 = {
+    "runtime-a": "8178b520e14c8bea175536e953bde6bf0372b3c00167d39b421b26c68642806a",
+    "runtime-b": "bd0229b74921c9f90941ddc42dbb4d729d988efdfdcfac28e61d583706093962",
+    "topology": "9cba74eb8dcf5f1d355d06d5265e3511a9c63fb441c832070fbfa6d5fadcdcc2",
+    "invariants-jwt": "e0ac765967814c8485537c29d48bcaa3ff121f4808a34367cc1ff11f74cc705e",
+    "task-managed-pg": "3f7244255446496481a7ddea70b02be394ee52ccf2372dc15a1e992440a14c3c",
+}
+CURRENT_COLLECTION_FILE_COUNTS = {
+    "runtime-a": 121,
+    "runtime-b": 97,
+    "topology": 40,
+    "invariants-jwt": 28,
     "task-managed-pg": 6,
 }
 
@@ -862,7 +893,8 @@ REUSE_220AE_APPROVED_REF = "220ae29284ae350540a944c89419c14170185687"
 REUSE_F0F6_APPROVED_REF = "f0f6ae4a639e6cb5037348c74592ba021b942b4b"
 REUSE_AF20074A_APPROVED_REF = "af20074acecb4a875e9f2fcf171d5b70bf5bccf8"
 REUSE_9094F468_APPROVED_REF = "9094f468b0467d0ff56d2c7e2d4be2a81f789e95"
-REUSE_LIVE_APPROVED_REF = "974ab736824be0444549c7e18ced1049cb53b233"
+REUSE_974AB736_APPROVED_REF = "974ab736824be0444549c7e18ced1049cb53b233"
+REUSE_LIVE_APPROVED_REF = "590e63f2b6e7e94c300269e731919c2c1862f824"
 REUSE_5033_APPROVED_REF = "5033e2cd039af3b989418ae0a57133a6355ca42c"
 REUSE_PREVIOUS_APPROVED_REF = "3a26b6d6baa2b73ecc044c3ffd30f4bb9f670a37"
 # CTO-AUTH-MVP-B789AD06-048-REBIND-CORRECTION-R4-20261213: archived intake
@@ -3648,12 +3680,12 @@ def _reuse_expected_metadata(repo):
         discovered_files=295, ordinary_files=267, dedicated_files=21,
         ignores=6, non_executing=1, union=288, intersection=0, unknown=0)
     expected["current_collection_binding"].update(
-        source_ref=fixed, node_counts=CURRENT_COLLECTION_COUNTS,
-        canonical_sha256=CANONICAL_NODEID_SHA256, ordered_nodeid_sha256=CURRENT_ORDERED_NODEID_SHA256)
+        source_ref=fixed, node_counts=REUSE_048_CURRENT_COLLECTION_COUNTS,
+        canonical_sha256=REUSE_048_CANONICAL_NODEID_SHA256, ordered_nodeid_sha256=REUSE_048_CURRENT_ORDERED_NODEID_SHA256)
     expected["current_ci_alignment"].update(
         authority=authority, fixed_source=fixed, previous_live_source=REUSE_F0F6_APPROVED_REF,
-        source_ref=fixed, node_counts=CURRENT_COLLECTION_COUNTS,
-        file_counts=CURRENT_COLLECTION_FILE_COUNTS,
+        source_ref=fixed, node_counts=REUSE_048_CURRENT_COLLECTION_COUNTS,
+        file_counts=REUSE_048_CURRENT_COLLECTION_FILE_COUNTS,
         selection_counts={"tracked": 295, "selected": 288, "ordinary": 267,
                           "dedicated": 21, "ignored": 6, "non_executing": 1, "unknown": 0},
         native_collection_source_ref=fixed)
@@ -3673,7 +3705,7 @@ def _reuse_expected_metadata(repo):
     # Preserve the complete prior metadata layer before rolling authority.
     expected["previous_9094f468_rebind_baseline"] = json.loads(json.dumps(expected))
     authority = "CTO-AUTH-MVP-974AB736-048-SOURCE-REBIND-R2-20261213"
-    fixed = REUSE_LIVE_APPROVED_REF
+    fixed = REUSE_974AB736_APPROVED_REF
     expected.update(record="CURRENT_974AB736_048_FINAL_SOURCE_REBIND_V1", authorization=authority,
                     intake_version=29, product_anchor=fixed,
                     intake_status="DRIFT_LIMITED_TO_TWO_REVIEWED_TEST_FILES__048_FINAL_SOURCE_REBIND_AUTHORIZED")
@@ -3687,12 +3719,12 @@ def _reuse_expected_metadata(repo):
         source_contract_commit=fixed, independent_v3_this_intake="NOT_RUN")
     expected["selection_binding"].update(authority=authority, source_ref=fixed)
     expected["current_collection_binding"].update(
-        source_ref=fixed, node_counts=CURRENT_COLLECTION_COUNTS,
-        canonical_sha256=CANONICAL_NODEID_SHA256, ordered_nodeid_sha256=CURRENT_ORDERED_NODEID_SHA256)
+        source_ref=fixed, node_counts=REUSE_048_CURRENT_COLLECTION_COUNTS,
+        canonical_sha256=REUSE_048_CANONICAL_NODEID_SHA256, ordered_nodeid_sha256=REUSE_048_CURRENT_ORDERED_NODEID_SHA256)
     expected["current_ci_alignment"].update(
         authority=authority, fixed_source=fixed, previous_live_source=REUSE_9094F468_APPROVED_REF,
-        source_ref=fixed, node_counts=CURRENT_COLLECTION_COUNTS,
-        file_counts=CURRENT_COLLECTION_FILE_COUNTS,
+        source_ref=fixed, node_counts=REUSE_048_CURRENT_COLLECTION_COUNTS,
+        file_counts=REUSE_048_CURRENT_COLLECTION_FILE_COUNTS,
         selection_counts={"tracked": 295, "selected": 288, "ordinary": 267,
                           "dedicated": 21, "ignored": 6, "non_executing": 1, "unknown": 0},
         native_collection_source_ref=fixed)
@@ -3709,6 +3741,55 @@ def _reuse_expected_metadata(repo):
             "current_collection_binding", "explicit_non_claims",
         )
     }))
+
+    # v29 already snapshots each field replaced below, including its distinct
+    # runtime-a alignment digests. Keep that snapshot without nesting the archive.
+    expected["previous_974ab736_coverage_blob"] = "32b05a25d271e9a301e27d4e95b988fee59e6752"
+    authority = "CTO-AUTH-MVP-590E63F2-049-CI-REBIND-CODEXL-R1-20261230"
+    fixed = REUSE_LIVE_APPROVED_REF
+    expected.update(record="CURRENT_590E63F2_049_LOCAL_CI_REBIND_V1", authorization=authority,
+                    intake_version=30, product_anchor=fixed,
+                    intake_status="LOCAL_SOURCE_COMPARISON_AND_049_ORDINARY_SELECTION_ONLY")
+    expected["fixed_source_alignment"] = dict(
+        expected["fixed_source_alignment"], authority=authority,
+        previous_comparison_source=REUSE_974AB736_APPROVED_REF,
+        whole_backend_frontend_comparison_source=fixed, live_comparison_authority=authority)
+    expected["fixed_live_source"] = dict(
+        expected["fixed_live_source"], source_ref=fixed,
+        backend_tree=live_oid(":backend"), frontend_tree=live_oid(":frontend"),
+        current_native_collect="049_FIVE_LEG_LOCAL_COLLECTION__5173_NODES__NO_BODY_EXECUTION")
+    expected["current_source_intake"] = dict(
+        expected["fixed_live_source"], authorization=authority, source_contract_commit=fixed,
+        source_tree=live_oid("^{tree}"), source_parent=live_oid("^"),
+        independent_v3_this_intake="NOT_RUN")
+    expected["selection_binding"] = dict(
+        expected["selection_binding"], authority=authority, source_ref=fixed,
+        discovered_files=320, ordinary_files=292, dedicated_files=21,
+        ignores=6, non_executing=1, union=313, intersection=0, unknown=0)
+    binding = dict(
+        authority=authority, source_ref=fixed, file_counts=CURRENT_COLLECTION_FILE_COUNTS,
+        node_counts=CURRENT_COLLECTION_COUNTS, canonical_sha256=CANONICAL_NODEID_SHA256,
+        ordered_nodeid_sha256=CURRENT_ORDERED_NODEID_SHA256,
+        claim="LOCAL_COLLECTION_AND_INDEPENDENT_SELECTION_CHECK_ONLY__NO_BODY_EXECUTION")
+    expected["current_collection_binding"] = dict(expected["current_collection_binding"], **binding)
+    expected["current_ci_alignment"] = dict(
+        expected["current_ci_alignment"], **binding, fixed_source=fixed,
+        previous_live_source=REUSE_974AB736_APPROVED_REF, native_collection_source_ref=fixed,
+        selection_counts={"tracked": 320, "selected": 313, "ordinary": 292,
+                          "dedicated": 21, "ignored": 6, "non_executing": 1, "unknown": 0},
+        independent_selection_check={
+            "runtime-a": "R4_1798550502943_RECHECKED_IN_R5",
+            "runtime-b": "R4_1798550502943_RECHECKED_IN_R5",
+            "topology": "R6_1798550502946",
+            "invariants-jwt": "R6_1798550502946",
+            "task-managed-pg": "R6_1798550502946",
+        })
+    expected["explicit_non_claims"] = [
+        "Local comparison advances from 974ab736 to 590e63f2 for the reviewed 47 changes and 53 additions.",
+        "The 5173 nodes in 292 ordinary files are collected identities only. The 21 dedicated files are partitioned separately.",
+        "Historical native results, browser evidence and the 166-node record retain their original scope.",
+        "Current dependency and RCJ coverage gaps remain. No business pass, Hosted execution or release is claimed.",
+    ]
     return expected
 
 

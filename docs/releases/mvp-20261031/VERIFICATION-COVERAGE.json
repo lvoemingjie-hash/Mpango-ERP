@@ -1,20 +1,20 @@
 {
-  "record": "CURRENT_974AB736_048_FINAL_SOURCE_REBIND_V1",
-  "authorization": "CTO-AUTH-MVP-974AB736-048-SOURCE-REBIND-R2-20261213",
+  "record": "CURRENT_590E63F2_049_LOCAL_CI_REBIND_V1",
+  "authorization": "CTO-AUTH-MVP-590E63F2-049-CI-REBIND-CODEXL-R1-20261230",
   "ruling": {
     "path": "AI_REPORT_INBOX/rc1-finite-closure-cto-20261015/CTO-REVIEW.zh-CN.md",
     "sha256": "37fa77e5ff1889c884f58ab929fe9ed06a7489446c933e9ddb81832a4c31a20c",
     "route": "APPROVED_FINITE_HYBRID_ROUTE__IMPLEMENTATION_AND_LOCAL_VALIDATION_ONLY"
   },
   "selection_binding": {
-    "authority": "CTO-AUTH-MVP-974AB736-048-SOURCE-REBIND-R2-20261213",
-    "source_ref": "974ab736824be0444549c7e18ced1049cb53b233",
-    "discovered_files": 295,
-    "ordinary_files": 267,
+    "authority": "CTO-AUTH-MVP-590E63F2-049-CI-REBIND-CODEXL-R1-20261230",
+    "source_ref": "590e63f2b6e7e94c300269e731919c2c1862f824",
+    "discovered_files": 320,
+    "ordinary_files": 292,
     "dedicated_files": 21,
     "ignores": 6,
     "non_executing": 1,
-    "union": 288,
+    "union": 313,
     "intersection": 0,
     "unknown": 0,
     "migration_note": "test_queue_planned_reboot.py moved from runtime-b to topology (21 nodes) at ddd5f1b2"
@@ -645,13 +645,14 @@
     }
   ],
   "explicit_non_claims": [
-    "The CTO ruling moves the LIVE approved source reference from 9094f468 to 974ab736 (tree eda88d82, parent 2c33e217); the drift is exactly the two reviewed test files tests/order_state_r1/test_prelock.py and tests/test_sku_m1_api_rbac.py; backend/frontend product and migration bytes are unchanged versus 9094f468.",
-    "The five-leg frozen selection is unchanged verbatim: 1767/1687/819/421/106 nodes, 4800 total, 267 ordinary files, every canonical and ordered digest identical; zero removals and zero cross-leg moves; the collected nodeid sets at 974ab736 were re-verified digest-for-digest during independent RED3 R1 verification.",
-    "No hosted CI, backend body run, independent acceptance or release is claimed by this layer; 4800 remains the collected selection size, not a pass count."
+    "Local comparison advances from 974ab736 to 590e63f2 for the reviewed 47 changes and 53 additions.",
+    "The 5173 nodes in 292 ordinary files are collected identities only. The 21 dedicated files are partitioned separately.",
+    "Historical native results, browser evidence and the 166-node record retain their original scope.",
+    "Current dependency and RCJ coverage gaps remain. No business pass, Hosted execution or release is claimed."
   ],
-  "intake_version": 29,
-  "intake_status": "DRIFT_LIMITED_TO_TWO_REVIEWED_TEST_FILES__048_FINAL_SOURCE_REBIND_AUTHORIZED",
-  "product_anchor": "974ab736824be0444549c7e18ced1049cb53b233",
+  "intake_version": 30,
+  "intake_status": "LOCAL_SOURCE_COMPARISON_AND_049_ORDINARY_SELECTION_ONLY",
+  "product_anchor": "590e63f2b6e7e94c300269e731919c2c1862f824",
   "intake_sources": [
     {
       "relative_record": "mvp-rc2-post-images-cto-review-20261017/CTO-REVIEW.zh-CN.md",
@@ -695,17 +696,17 @@
     }
   ],
   "current_source_intake": {
-    "source_ref": "974ab736824be0444549c7e18ced1049cb53b233",
-    "backend_tree": "836652aa0c8e24e6e642644153f3c668af77086c",
-    "frontend_tree": "7e4ba03279daac53828a9e2783ce58efb47c04e9",
+    "source_ref": "590e63f2b6e7e94c300269e731919c2c1862f824",
+    "backend_tree": "b97b81928a549930f6f62c3990ed243ae6aeea69",
+    "frontend_tree": "32b9626a3cbfa1175fdf7741aaba31d5d255cde1",
     "historical_collection_ref": "2add5eec0f21e1bc6e505e77e9385e33a105f347",
-    "current_native_collect": "NO_NEW_COLLECTION__SELECTION_4800_AND_267_ORDINARY_FILES_UNCHANGED_AT_974AB736",
+    "current_native_collect": "049_FIVE_LEG_LOCAL_COLLECTION__5173_NODES__NO_BODY_EXECUTION",
     "current_hosted_ci": "NOT_RUN",
     "claim": "WHOLE_BACKEND_FRONTEND_SOURCE_COMPARISON_ONLY",
-    "authorization": "CTO-AUTH-MVP-974AB736-048-SOURCE-REBIND-R2-20261213",
-    "source_tree": "eda88d821b69cc6fd1da9d8901369857a9119317",
-    "source_parent": "2c33e217028e8f9d0ea02b031cdd96347bd6605d",
-    "source_contract_commit": "974ab736824be0444549c7e18ced1049cb53b233",
+    "authorization": "CTO-AUTH-MVP-590E63F2-049-CI-REBIND-CODEXL-R1-20261230",
+    "source_contract_commit": "590e63f2b6e7e94c300269e731919c2c1862f824",
+    "source_tree": "a16f4f5e845f9f6168e7f9585a723fc8e5bd9de2",
+    "source_parent": "4d6dcc50c16e01930bad1de4265cff41e16df62f",
     "independent_v3_this_intake": "NOT_RUN"
   },
   "current_attachment_deltas": [
@@ -3077,10 +3078,10 @@
     "merge_deploy_owner_trial_upgrade": "NOT_AUTHORIZED"
   },
   "fixed_source_alignment": {
-    "authority": "CTO-AUTH-2ADD-CI-ALIGNMENT-AND-FIVE-COLLECT-CODEXL-R1-20261101",
-    "previous_comparison_source": "47716cdc88451e233c4142e7da0c3d82c368dd22",
-    "whole_backend_frontend_comparison_source": "974ab736824be0444549c7e18ced1049cb53b233",
-    "live_comparison_authority": "CTO-AUTH-MVP-974AB736-048-SOURCE-REBIND-R2-20261213",
+    "authority": "CTO-AUTH-MVP-590E63F2-049-CI-REBIND-CODEXL-R1-20261230",
+    "previous_comparison_source": "974ab736824be0444549c7e18ced1049cb53b233",
+    "whole_backend_frontend_comparison_source": "590e63f2b6e7e94c300269e731919c2c1862f824",
+    "live_comparison_authority": "CTO-AUTH-MVP-590E63F2-049-CI-REBIND-CODEXL-R1-20261230",
     "historical_bindings_rebound": false,
     "overall_source_ok": false,
     "OLD_24_HOSTED_FAILURES": "OPEN__NOT_EXECUTED_THIS_TASK",
@@ -3238,37 +3239,45 @@
     "No hosted CI, full backend body execution, independent V3 or release readiness is established here."
   ],
   "current_collection_binding": {
-    "source_ref": "974ab736824be0444549c7e18ced1049cb53b233",
+    "source_ref": "590e63f2b6e7e94c300269e731919c2c1862f824",
     "node_counts": {
-      "runtime-a": 1767,
-      "runtime-b": 1687,
+      "runtime-a": 2061,
+      "runtime-b": 1695,
       "topology": 819,
-      "invariants-jwt": 421,
+      "invariants-jwt": 492,
       "task-managed-pg": 106
     },
     "canonical_sha256": {
-      "runtime-a": "3fb94c28054146283729ac338dd1a987ca4d7920cc3625d4cd62bd6f76f36003",
-      "runtime-b": "76073ad40ab8306a0cb557b6cac06f3443220f3b65727d49a66468779eeb8e04",
+      "runtime-a": "74e409e36cc837b9151d26283a3817ff9f2490f7d9e0b398665815e24ac0a415",
+      "runtime-b": "e43980e93b90c29aef263b30e874b663e1821074c818250bafddc51f7007d3d4",
       "topology": "552863f3ff7bf4a7df8b9a5a93c68db71bd2ef046da3c20b8f97d6acdbe87ad1",
-      "invariants-jwt": "55d3813057ec792f7d6ffa596af4d39828f6363f5c39f92266bc02316909ea3c",
+      "invariants-jwt": "92f3ccd668067ae66b90f1d688d1e902c885686a96d1e16e91141190026693d7",
       "task-managed-pg": "b43e814ee6b719238a4c8b1f1da8042d65054148e7243604c658ca60f6dae4b9"
     },
     "ordered_nodeid_sha256": {
-      "runtime-a": "5dd3747b57fff791bc8eed9881a0c700025be39074f41384b64d74c226e45e9a",
-      "runtime-b": "f07b4df50845ab45a58abd9a36ec73e2952f574d6ff08e5454b9a00794ba165d",
+      "runtime-a": "8178b520e14c8bea175536e953bde6bf0372b3c00167d39b421b26c68642806a",
+      "runtime-b": "bd0229b74921c9f90941ddc42dbb4d729d988efdfdcfac28e61d583706093962",
       "topology": "9cba74eb8dcf5f1d355d06d5265e3511a9c63fb441c832070fbfa6d5fadcdcc2",
-      "invariants-jwt": "318c00158ce0cd17366fee4a98a2243eefdcee0e5689b9af46fa8174ecae9e99",
+      "invariants-jwt": "e0ac765967814c8485537c29d48bcaa3ff121f4808a34367cc1ff11f74cc705e",
       "task-managed-pg": "3f7244255446496481a7ddea70b02be394ee52ccf2372dc15a1e992440a14c3c"
     },
-    "claim": "AUTHOR_NATIVE_COLLECT_ONLY__NOT_BUSINESS_OR_CI_PASS",
-    "migration_note": "test_queue_planned_reboot.py moved from runtime-b to topology (21 nodes) at ddd5f1b2"
+    "claim": "LOCAL_COLLECTION_AND_INDEPENDENT_SELECTION_CHECK_ONLY__NO_BODY_EXECUTION",
+    "migration_note": "test_queue_planned_reboot.py moved from runtime-b to topology (21 nodes) at ddd5f1b2",
+    "authority": "CTO-AUTH-MVP-590E63F2-049-CI-REBIND-CODEXL-R1-20261230",
+    "file_counts": {
+      "runtime-a": 121,
+      "runtime-b": 97,
+      "topology": 40,
+      "invariants-jwt": 28,
+      "task-managed-pg": 6
+    }
   },
   "fixed_live_source": {
-    "source_ref": "974ab736824be0444549c7e18ced1049cb53b233",
-    "backend_tree": "836652aa0c8e24e6e642644153f3c668af77086c",
-    "frontend_tree": "7e4ba03279daac53828a9e2783ce58efb47c04e9",
+    "source_ref": "590e63f2b6e7e94c300269e731919c2c1862f824",
+    "backend_tree": "b97b81928a549930f6f62c3990ed243ae6aeea69",
+    "frontend_tree": "32b9626a3cbfa1175fdf7741aaba31d5d255cde1",
     "historical_collection_ref": "2add5eec0f21e1bc6e505e77e9385e33a105f347",
-    "current_native_collect": "NO_NEW_COLLECTION__SELECTION_4800_AND_267_ORDINARY_FILES_UNCHANGED_AT_974AB736",
+    "current_native_collect": "049_FIVE_LEG_LOCAL_COLLECTION__5173_NODES__NO_BODY_EXECUTION",
     "current_hosted_ci": "NOT_RUN",
     "claim": "WHOLE_BACKEND_FRONTEND_SOURCE_COMPARISON_ONLY"
   },
@@ -6566,48 +6575,48 @@
     }
   },
   "current_ci_alignment": {
-    "authority": "CTO-AUTH-MVP-974AB736-048-SOURCE-REBIND-R2-20261213",
-    "fixed_source": "974ab736824be0444549c7e18ced1049cb53b233",
-    "previous_live_source": "9094f468b0467d0ff56d2c7e2d4be2a81f789e95",
+    "authority": "CTO-AUTH-MVP-590E63F2-049-CI-REBIND-CODEXL-R1-20261230",
+    "fixed_source": "590e63f2b6e7e94c300269e731919c2c1862f824",
+    "previous_live_source": "974ab736824be0444549c7e18ced1049cb53b233",
     "selection_counts": {
-      "tracked": 295,
-      "selected": 288,
-      "ordinary": 267,
+      "tracked": 320,
+      "selected": 313,
+      "ordinary": 292,
       "dedicated": 21,
       "ignored": 6,
       "non_executing": 1,
       "unknown": 0
     },
     "file_counts": {
-      "runtime-a": 102,
-      "runtime-b": 96,
+      "runtime-a": 121,
+      "runtime-b": 97,
       "topology": 40,
-      "invariants-jwt": 23,
+      "invariants-jwt": 28,
       "task-managed-pg": 6
     },
-    "source_ref": "974ab736824be0444549c7e18ced1049cb53b233",
+    "source_ref": "590e63f2b6e7e94c300269e731919c2c1862f824",
     "node_counts": {
-      "runtime-a": 1767,
-      "runtime-b": 1687,
+      "runtime-a": 2061,
+      "runtime-b": 1695,
       "topology": 819,
-      "invariants-jwt": 421,
+      "invariants-jwt": 492,
       "task-managed-pg": 106
     },
     "canonical_sha256": {
-      "runtime-a": "198a52777c93b4e8c0ea6b52fc715a5659f4cf7050aed9c943c542dcfabb2947",
-      "invariants-jwt": "55d3813057ec792f7d6ffa596af4d39828f6363f5c39f92266bc02316909ea3c",
-      "runtime-b": "76073ad40ab8306a0cb557b6cac06f3443220f3b65727d49a66468779eeb8e04",
+      "runtime-a": "74e409e36cc837b9151d26283a3817ff9f2490f7d9e0b398665815e24ac0a415",
+      "runtime-b": "e43980e93b90c29aef263b30e874b663e1821074c818250bafddc51f7007d3d4",
       "topology": "552863f3ff7bf4a7df8b9a5a93c68db71bd2ef046da3c20b8f97d6acdbe87ad1",
+      "invariants-jwt": "92f3ccd668067ae66b90f1d688d1e902c885686a96d1e16e91141190026693d7",
       "task-managed-pg": "b43e814ee6b719238a4c8b1f1da8042d65054148e7243604c658ca60f6dae4b9"
     },
     "ordered_nodeid_sha256": {
-      "runtime-a": "ce753edf4eda46642db36d1319c91ac2446391e46558fe797844b7901a28241b",
-      "invariants-jwt": "318c00158ce0cd17366fee4a98a2243eefdcee0e5689b9af46fa8174ecae9e99",
-      "runtime-b": "f07b4df50845ab45a58abd9a36ec73e2952f574d6ff08e5454b9a00794ba165d",
+      "runtime-a": "8178b520e14c8bea175536e953bde6bf0372b3c00167d39b421b26c68642806a",
+      "runtime-b": "bd0229b74921c9f90941ddc42dbb4d729d988efdfdcfac28e61d583706093962",
       "topology": "9cba74eb8dcf5f1d355d06d5265e3511a9c63fb441c832070fbfa6d5fadcdcc2",
+      "invariants-jwt": "e0ac765967814c8485537c29d48bcaa3ff121f4808a34367cc1ff11f74cc705e",
       "task-managed-pg": "3f7244255446496481a7ddea70b02be394ee52ccf2372dc15a1e992440a14c3c"
     },
-    "claim": "AUTHOR_NATIVE_COLLECT_ONLY__NOT_BUSINESS_OR_CI_PASS",
+    "claim": "LOCAL_COLLECTION_AND_INDEPENDENT_SELECTION_CHECK_ONLY__NO_BODY_EXECUTION",
     "current_hosted_ci": "NOT_RUN",
     "backend_body": "NOT_RUN",
     "historical_results_rebound": false,
@@ -6621,7 +6630,14 @@
         "introduced_commit": "8024432aa083aa800ab888711a77cf366a8df213"
       }
     },
-    "native_collection_source_ref": "974ab736824be0444549c7e18ced1049cb53b233"
+    "native_collection_source_ref": "590e63f2b6e7e94c300269e731919c2c1862f824",
+    "independent_selection_check": {
+      "runtime-a": "R4_1798550502943_RECHECKED_IN_R5",
+      "runtime-b": "R4_1798550502943_RECHECKED_IN_R5",
+      "topology": "R6_1798550502946",
+      "invariants-jwt": "R6_1798550502946",
+      "task-managed-pg": "R6_1798550502946"
+    }
   },
   "previous_0da4_ci_alignment": {
     "record": "CURRENT_0DA4_CI_ONLY_ALIGNMENT_V1",
@@ -58215,6 +58231,7 @@
       "No hosted CI, backend body run, independent acceptance or release is claimed by this layer; 4800 remains the collected selection size, not a pass count."
     ]
   },
+  "previous_974ab736_coverage_blob": "32b05a25d271e9a301e27d4e95b988fee59e6752",
   "recovered_native_node_maps": {
     "record": "CTO_RECOVERED_ACCEPTED_NODE_MAPS",
     "candidate": "88c7d8157ac5c46795d411ea6799112e017c9532",

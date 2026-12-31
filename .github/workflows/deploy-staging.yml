@@ -1,730 +1,305 @@
-# =============================================================================
-# Track E2: Staging Deployment Pipeline
-#
-# Triggers on push to main. Runs backend tests as gatekeeper.
-# Tests always run; image publication requires explicit manual opt-in.
-# =============================================================================
-name: Deploy Staging
-
-on:
-  push:
-    branches: [main]
+# V0 review text only. One separately approved disposable ref, never merge.
+name: DIAG ONLY - 049 locked wheel smoke
+run-name: "DIAG ONLY | no product tests | d729a9a3 | ${{ github.sha }}"
+'on':
   workflow_dispatch:
-    inputs:
-      publish:
-        description: Explicitly opt in to image publication and staging handoff
-        type: boolean
-        required: false
-        default: false
-
 permissions:
   contents: read
-
-env:
-  PYTHON_VERSION: "3.12"
-  NODE_VERSION: "20"
-  REGISTRY: ghcr.io
-  IMAGE_NAME: ${{ github.repository }}/backend
-
 jobs:
-  # ---------------------------------------------------------------------------
-  # Gate: Backend Tests (must pass before any deployment)
-  # ---------------------------------------------------------------------------
-  test:
-    name: Backend Tests (${{ matrix.shard }})
+  observe:
+    name: "DIAGNOSTIC ONLY - dependency observation"
     runs-on: ubuntu-latest
-    timeout-minutes: ${{ matrix.job-timeout-minutes }}
-    strategy:
-      # Five instance-independent tasks (R6): each leg is an isolated runner
-      # with its own PG16/Redis7/credentials/database. fail-fast stays false
-      # so independent legs keep their evidence when one leg fails; a failed
-      # leg still fails the workflow — nothing below swallows a failure.
-      fail-fast: false
-      max-parallel: 2
-      matrix:
-        # Hard budget cap: 50+25+35+30+20 = 160 runner-minutes total.
-        include:
-          - shard: runtime-a
-            job-timeout-minutes: 50
-            pytest-timeout: 40m
-            expected-files: "121"
-            expected-nodes: "2061"
-          - shard: runtime-b
-            job-timeout-minutes: 25
-            pytest-timeout: 18m
-            expected-files: "97"
-            expected-nodes: "1695"
-          - shard: topology
-            job-timeout-minutes: 35
-            pytest-timeout: 25m
-            expected-files: "40"
-            expected-nodes: "819"
-          - shard: invariants-jwt
-            job-timeout-minutes: 30
-            pytest-timeout: 25m
-            expected-files: "28"
-            expected-nodes: "492"
-          - shard: task-managed-pg
-            job-timeout-minutes: 20
-            pytest-timeout: 13m
-            expected-files: "6"
-            expected-nodes: "106"
-    env:
-      CI_OWNER_LABEL: zcode-mvp-invariants-ci-deploy-staging-r6
-      # R6R1 (F-01) intended ONE credential-store path visible to the supply
-      # and publication steps. R6R3 corrects the mechanism: job-level env
-      # supports only github/needs/strategy/matrix/vars/secrets/inputs
-      # contexts — NOT runner — so the store path is registered once in the
-      # PG-start step via GITHUB_ENV ($RUNNER_TEMP shell variable at line
-      # start, before any docker call). GitHub's context-availability table:
-      # https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#context-availability
-
+    timeout-minutes: 12
     steps:
-      - uses: actions/checkout@v4
+      - name: Fetch fixed subject without retaining credentials
+        uses: actions/checkout@v4
         with:
-          # E-01 (R6R5): the u6h2/u6h3 forbidden-path drift gate runs
-          # `git diff --name-only 6a8ddcf3...` — that baseline object is
-          # unreachable under the default fetch-depth:1 checkout (run
-          # 37735586099 triage). Full history is supplied HERE, in the test
-          # job only; the build/deploy job checkouts are untouched.
+          ref: d729a9a3c8598ed3a914fdb085c3c153b59f92c3
           fetch-depth: 0
-
-      - name: Verify frozen git baseline is resolvable (read-only, fail-closed)
+          persist-credentials: false
+      - name: Check identities and bytes before any installation
+        shell: python3 {0}
+        env:
+          EXEC_WORKFLOW_SHA: ${{ github.workflow_sha }}
         run: |
-          # E-01 (R6R5): prove the frozen BASE_REF resolves BEFORE any test
-          # body runs. Read-only cat-file; named refusal, no skip/ignore
-          # fallback, no change to BASE_REF / FORBIDDEN_EDIT_PATHS.
-          if ! git cat-file -e 6a8ddcf348e9b1bdcc902929011e6212cc675cf8^{commit}; then
-            echo "GIT_BASELINE_UNRESOLVABLE: 6a8ddcf348e9b1bdcc902929011e6212cc675cf8^{commit} absent from this checkout — the forbidden-path drift gate cannot run; refusing"
-            exit 1
-          fi
-          echo "git baseline 6a8ddcf3... resolvable (full history present)"
-
-      - name: Require a separately frozen current five-leg collection
+          import hashlib, json, os, pathlib, re, subprocess, sys, time
+          def git(*a):
+              return subprocess.check_output(['git', *a], stderr=subprocess.DEVNULL).decode().strip()
+          def require(ok):
+              if not ok: raise ValueError()
+          start = time.monotonic()
+          print('{"event":"start","phase":"identity"}', flush=True)
+          try:
+              src = 'd729a9a3c8598ed3a914fdb085c3c153b59f92c3'
+              diag = os.environ['GITHUB_SHA']
+              wf = '.github/workflows/deploy-staging.yml'
+              require(os.environ['GITHUB_EVENT_NAME']=='workflow_dispatch')
+              require(os.environ['GITHUB_REF']=='refs/heads/codex/049-wheel-smoke-once')
+              require(os.environ['GITHUB_RUN_ATTEMPT']=='1')
+              require(re.fullmatch('[0-9a-f]{40}',diag) and diag==os.environ['EXEC_WORKFLOW_SHA'] and diag!=src)
+              require(git('show','-s','--format=%P',diag)==src)
+              changed=set(git('diff','--no-renames','--name-only',src,diag).splitlines())
+              require(changed in ({wf},{wf,'.secrets.baseline'}))
+              require(not git('diff','--summary',src,diag))
+              require(git('show','-s','--format=%H %T %P','HEAD')==src+' bd751d2e3d2f60194e1d52157217a00524096563 590e63f2b6e7e94c300269e731919c2c1862f824')
+              require(not git('status','--porcelain'))
+              require(not pathlib.Path('backend/.venv').exists())
+              for path, digest in [
+                  (wf,'17bd7a24a4b1241f7a383c315486e01a55bc73c28ae5e38be4fc771e5ef0f42f'),
+                  ('backend/poetry.lock','59fb28bb025f33292c6877426d287112fc9a6817119b846644ec6edd7588fb8a'),
+                  ('backend/pyproject.toml','7338eb027f1ac1e0137bb86f317f95df971eda349a8489841a758c9ce227c42e')]:
+                  require(hashlib.sha256(pathlib.Path(path).read_bytes()).hexdigest()==digest)
+              image = os.getenv('ImageVersion','')
+              print(json.dumps(dict(event='end',phase='identity',rc=0,exec_sha=diag,subject=src,
+                    image_version=image if re.fullmatch(r'[0-9.]{3,24}',image) else 'unknown',
+                    elapsed_ms=int((time.monotonic()-start)*1000))), flush=True)
+          except Exception:
+              print('{"event":"end","phase":"identity","rc":1}')
+              sys.exit(1)
+      - name: Bootstrap only Poetry 2.2.1 with pipx
+        shell: python3 -I {0}
         run: |
-          test -n "${{ matrix.expected-nodes }}" || { echo "CURRENT_COLLECTION_NOT_FROZEN: no resource or dependency setup authorized by unknown counts"; exit 1; }
-
-      # setup-python's Poetry cache queries Poetry before restoring the venv.
-      - name: Install Poetry
-        run: pipx install poetry==2.2.1
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
+          import json, os, subprocess, sys, time
+          t=time.monotonic()
+          print('{"phase":"pipx","event":"start"}',flush=True)
+          try:
+              home=os.path.join(os.environ['RUNNER_TEMP'],'wheel-tool')
+              os.mkdir(home,0o700)
+              env=dict(HOME=home,PATH=os.environ['PATH'],PIPX_HOME=home+'/px',PIPX_BIN_DIR=home+'/bin',
+                       PIP_CONFIG_FILE=os.devnull,PIP_NO_CACHE_DIR='1',PIP_DISABLE_PIP_VERSION_CHECK='1')
+              rc=subprocess.run(['pipx','install','poetry==2.2.1'],env=env,stdin=subprocess.DEVNULL,
+                                stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL).returncode
+              if not rc:
+                  p=subprocess.run([home+'/bin/poetry','--version'],env=env,capture_output=True)
+                  rc=p.returncode or int(p.stdout.strip()!=b'Poetry (version 2.2.1)')
+          except Exception: rc=1
+          print(json.dumps(dict(phase='pipx',event='end',rc=rc,ms=int((time.monotonic()-t)*1000))),flush=True)
+          sys.exit(rc if rc>=0 else 128-rc)
+      - uses: actions/setup-python@v5
         with:
-          python-version: ${{ env.PYTHON_VERSION }}
-          cache: poetry
-          cache-dependency-path: backend/poetry.lock
-
-      - name: Install dependencies
+          python-version: '3.12'
+      - name: Single shared budget from lock check through final audit
         working-directory: backend
         timeout-minutes: 8
         env:
           POETRY_REQUESTS_TIMEOUT: '120'
           POETRY_REQUESTS_MAX_RETRIES: '2'
+        shell: python -I {0}
         run: |
-          poetry check --lock
-          poetry env use "$(command -v python)"
-          poetry install --no-interaction --no-ansi
-          poetry run pip check
-
-      - name: Start task-owned Postgres 16 (labeled, exact ID recorded)
-        run: |
-          mkdir -p "$RUNNER_TEMP/c91-pytest-tmp"
-          chmod 700 "$RUNNER_TEMP/c91-pytest-tmp"
-          for KEY in TMPDIR TMP TEMP; do
-            printf '%s=%s\n' "$KEY" "$RUNNER_TEMP/c91-pytest-tmp" >> "$GITHUB_ENV"
-          done
-          # R6R3: register the task credential-store PATH (never a secret
-          # value) once, before any docker call, so every later step —
-          # supply wrapper, sanitizer, cleanup — resolves the SAME absolute
-          # store path through the GITHUB_ENV channel.
-          echo "CI_CREDENTIALS_FILE=$RUNNER_TEMP/c91-task-credentials.env" >> "$GITHUB_ENV"
-          # A fresh hosted runner need not cache either task image. Acquire
-          # both before any create; later observations only verify identity.
-          for IMAGE in postgres:16-alpine redis:7-alpine; do
-            if ! timeout 90s docker pull "$IMAGE"; then
-              echo "TASK_IMAGE_ACQUISITION_FAILED: $IMAGE"
-              exit 1
-            fi
-          done
-          PW="$(python -c 'import secrets; print(secrets.token_urlsafe(24))')"
-          echo "::add-mask::$PW"
-          # R6R1 (F-05): the admin credential crosses to docker through the
-          # environment-NAME channel (-e POSTGRES_PASSWORD, no value on the
-          # docker argv / process listing).
-          export POSTGRES_PASSWORD="$PW"
-          export CI_TASK_LABEL="rc4-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-${{ matrix.shard }}"
-          echo "CI_TASK_LABEL=$CI_TASK_LABEL" >> "$GITHUB_ENV"
-          NAME="c91-r6-pg-${{ matrix.shard }}-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
-          # Register the tag identity BEFORE creation; observations only verify it.
-          IMAGE_ID=$(docker image inspect postgres:16-alpine --format '{{.Id}}')
-          [[ "$IMAGE_ID" =~ ^sha256:[0-9a-f]{64}$ ]] || exit 1
-          docker image inspect postgres:16-alpine --format '{{json .RepoDigests}}' > "$RUNNER_TEMP/pg-image-digests.json"
-          echo "CI_PG_IMAGE_ID=$IMAGE_ID" >> "$GITHUB_ENV"
-          CID=$(docker run -d --pull=never --name "$NAME" --label mpango.owner="$CI_OWNER_LABEL" --label mpango.task="$CI_TASK_LABEL" -p 127.0.0.1::5432 -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD postgres:16-alpine)
-          echo "CI_PG_CONTAINER_ID=$CID" >> "$GITHUB_ENV"
-          LABELS=$(docker inspect --format '{{ index .Config.Labels "mpango.owner" }}|{{ index .Config.Labels "mpango.task" }}' "$CID")
-          test "$LABELS" = "$CI_OWNER_LABEL|$CI_TASK_LABEL" || exit 1
-          test "$(docker image inspect postgres:16-alpine --format '{{.Id}}')" = "$IMAGE_ID" || exit 1
-          test "$(docker inspect --format '{{.Image}}' "$CID")" = "$IMAGE_ID" || exit 1
-          PORTS_JSON=$(docker inspect --format '{{json .NetworkSettings.Ports}}' "$CID")
-          export PORTS_JSON
-          PGPORT=$(python - <<'PYPORT'
-          import json, os
-          ports = json.loads(os.environ['PORTS_JSON'])
-          assert set(ports) == {'5432/tcp'}, 'PG_PORT_KEYS_REFUSED'
-          rows = ports['5432/tcp']
-          assert isinstance(rows, list) and len(rows) == 1, 'PG_PORT_COUNT_REFUSED'
-          row = rows[0]
-          assert row['HostIp'] == '127.0.0.1', 'PG_PORT_SCOPE_REFUSED'
-          assert row['HostPort'].isdigit() and 0 < int(row['HostPort']) < 65536, 'PG_PORT_NUMBER_REFUSED'
-          print(row['HostPort'])
-          PYPORT
-          )
-          {
-            echo "CI_PG_PORT=$PGPORT"
-            echo "CI_PG_ADMIN_PASSWORD=$PW"
-          } >> "$GITHUB_ENV"
-          echo "PG container $CID on 127.0.0.1:$PGPORT (shard ${{ matrix.shard }}, label mpango.owner=$CI_OWNER_LABEL)"
-
-      - name: Start task-owned Redis 7 (labeled, exact ID recorded)
-        run: |
-          test -n "${CI_TASK_LABEL:-}" || exit 1
-          test "$CI_TASK_LABEL" = "rc4-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-${{ matrix.shard }}" || exit 1
-          NAME="c91-r6-redis-${{ matrix.shard }}-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
-          RPW="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
-          echo "::add-mask::$RPW"
-          echo "CI_REDIS_PASSWORD=$RPW" >> "$GITHUB_ENV"
-          export REDIS_PASSWORD="$RPW"
-          CID=$(docker run -d --pull=never --name "$NAME" --label mpango.owner="$CI_OWNER_LABEL" --label mpango.task="$CI_TASK_LABEL" -p 127.0.0.1::6379 -e REDIS_PASSWORD --entrypoint /bin/sh redis:7-alpine -c 'set -eu; umask 077; mkdir -p /run/mpango-redis; printf "bind 0.0.0.0\nprotected-mode yes\nsave \"\"\nappendonly no\nrequirepass %s\n" "$REDIS_PASSWORD" > /run/mpango-redis/redis.conf; chown -R redis:redis /run/mpango-redis; chmod 700 /run/mpango-redis; unset REDIS_PASSWORD; exec /usr/local/bin/docker-entrypoint.sh redis-server /run/mpango-redis/redis.conf')
-          echo "CI_REDIS_CONTAINER_ID=$CID" >> "$GITHUB_ENV"
-          LABELS=$(docker inspect --format '{{ index .Config.Labels "mpango.owner" }}|{{ index .Config.Labels "mpango.task" }}' "$CID")
-          test "$LABELS" = "$CI_OWNER_LABEL|$CI_TASK_LABEL" || exit 1
-          PORTS_JSON=$(docker inspect --format '{{json .NetworkSettings.Ports}}' "$CID")
-          export PORTS_JSON
-          RPORT=$(python - <<'PYPORT'
-          import json, os
-          ports = json.loads(os.environ['PORTS_JSON'])
-          assert set(ports) == {'6379/tcp'}, 'REDIS_PORT_KEYS_REFUSED'
-          rows = ports['6379/tcp']
-          assert isinstance(rows, list) and len(rows) == 1, 'REDIS_PORT_COUNT_REFUSED'
-          row = rows[0]
-          assert row['HostIp'] == '127.0.0.1', 'REDIS_PORT_SCOPE_REFUSED'
-          assert row['HostPort'].isdigit() and 0 < int(row['HostPort']) < 65536, 'REDIS_PORT_NUMBER_REFUSED'
-          print(row['HostPort'])
-          PYPORT
-          )
-          echo "CI_REDIS_PORT=$RPORT" >> "$GITHUB_ENV"
-          echo "CI_REDIS_URL=redis://:$RPW@127.0.0.1:$RPORT/0" >> "$GITHUB_ENV"
-          echo "Redis container $CID on 127.0.0.1:$RPORT (shard ${{ matrix.shard }})"
-
-      - name: Provision test database via the five-phase product recipe
-        id: provision
-        env:
-          CI_PG_HOST: 127.0.0.1
-          CI_PG_ADMIN_USER: postgres
-          CI_TEST_DB: test_ci_mpango
-          CI_TEST_TENANT_SCHEMA: t_test
-          CI_REDIS_URL: ${{ env.CI_REDIS_URL }}
-        run: |
-          bash tools/ci/bootstrap_backend_test_db.sh --github-env "$GITHUB_ENV" --env-file "$RUNNER_TEMP/c91-test-env.sh" --plan-file "$RUNNER_TEMP/supply-plan.json" --profile-dir "$RUNNER_TEMP"
-
-      - name: Generate and register the synthetic test-admin password (R6R5 E-02)
-        if: steps.provision.outcome == 'success'
-        run: |
-          # E-02 (R6R5): the S6E permission-registry tests consume
-          # MPANGO_TEST_ADMIN_PASSWORD through
-          # backend/scripts/seed_test_tenant.py::_require_admin_password
-          # (its MISSING/EMPTY/WHITESPACE refusals are product behavior and
-          # stay untouched — TEST_ADMIN_PASSWORD_MISSING is the wrong-token
-          # error, MPANGO_TEST_ADMIN_PASSWORD is the real key). A fresh random
-          # short-lived value is generated AFTER the supply wrapper wrote the
-          # store (so the wrapper never overwrites it) and BEFORE collect/body.
-          # Masked first, then carried ONLY through env-NAME channels: appended
-          # to the SAME private credential store the sanitizer reads, and
-          # exported to later steps via GITHUB_ENV. Never on any argv, never
-          # in plain logs; not reused from any PG/migration/app/operator/
-          # reporting password.
-          SECRETS="${CI_CREDENTIALS_FILE:-}"
-          if [ -z "$SECRETS" ] || [ ! -s "$SECRETS" ]; then
-            echo "TEST_ADMIN_CHANNEL_UNAVAILABLE: credential store missing/empty after provision — refusing"
-            exit 1
-          fi
-          APW="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
-          echo "::add-mask::$APW"
-          chmod 600 "$SECRETS" || true
-          printf 'MPANGO_TEST_ADMIN_PASSWORD=%s\n' "$APW" >> "$SECRETS"
-          echo "MPANGO_TEST_ADMIN_PASSWORD=$APW" >> "$GITHUB_ENV"
-          echo "MPANGO_TEST_ADMIN_PASSWORD registered (masked; store + GITHUB_ENV channels only)"
-
-      - name: Cut frozen runtime shard argfiles (fail-closed)
-        if: steps.provision.outcome == 'success'
-        run: |
-          python tools/ci/prepare_test_evidence.py shard-plan --plan "$RUNNER_TEMP/supply-plan.json" --profile-dir "$RUNNER_TEMP"
-
-      - name: Assemble task-private queue child inputs
-        id: queue-inputs
-        if: steps.provision.outcome == 'success' && (matrix.shard == 'runtime-a' || matrix.shard == 'runtime-b' || matrix.shard == 'invariants-jwt' || matrix.shard == 'topology')
-        run: |
-          set -euo pipefail
-          umask 077
-          set -a; . "$RUNNER_TEMP/c91-test-env.sh"; set +a
-          case "${{ matrix.shard }}" in
-            runtime-a|runtime-b|topology) export MPANGO_ENV=test ;;
-            invariants-jwt) export MPANGO_ENV=staging ;;
-          esac
-          python tools/ci/prepare_test_evidence.py queue-runtime-env --mode create --repo-root "$GITHUB_WORKSPACE" --task-root "$RUNNER_TEMP/rc4-queue-private" --shard "${{ matrix.shard }}" --github-env "$GITHUB_ENV" > "$RUNNER_TEMP/queue-inputs.log" 2>&1
-
-      - name: Pre-pull exact postgres:16 image for the task-owned helper (R6R5 E-03)
-        if: steps.provision.outcome == 'success' && (matrix.shard == 'topology' || matrix.shard == 'task-managed-pg')
-        run: |
-          # E-03 (R6R5): task_owned_pg_resources._postgres_image_id() inspects
-          # the EXACT local tag postgres:16 (sha256:-prefixed 71-char Id) and
-          # the helper starts containers with --pull=never, so a missing local
-          # image failed INSIDE task_postgres AFTER its volume was already
-          # created (run 37735586086 triage: 1F + 67E). This leg-scoped
-          # precondition pulls and inspects BEFORE any collect/body that may
-          # call task_postgres, and refuses by name before the helper can
-          # create anything. No retagging (postgres:16-alpine never impersonates
-          # postgres:16); the helper itself is untouched (--pull=never, image
-          # Id, labels, mounts, role checks all unchanged).
-          if ! docker pull postgres:16; then
-            echo "POSTGRES_IMAGE_PULL_FAILED: docker pull postgres:16 failed — refusing before the task-owned helper can create any volume"
-            exit 1
-          fi
-          IMAGE_ID="$(docker image inspect postgres:16 --format '{{.Id}}')"
-          if [ "${#IMAGE_ID}" -ne 71 ] || [ "${IMAGE_ID:0:7}" != "sha256:" ]; then
-            echo "POSTGRES_IMAGE_ID_REFUSED: unexpected image Id shape for postgres:16 — refusing before the task-owned helper can create any volume"
-            exit 1
-          fi
-          DIGEST="$(docker image inspect postgres:16 --format '{{index .RepoDigests 0}}')"
-          {
-            echo "postgres:16 image id: $IMAGE_ID"
-            echo "postgres:16 repo digest: $DIGEST"
-          } | tee "$RUNNER_TEMP/postgres-image-record.txt"
-          echo "postgres:16 local image precondition satisfied (id + digest recorded for later reconciliation)"
-
-      - name: Shard gate (argfile + collect-only membership check)
-        if: steps.provision.outcome == 'success' && ((matrix.shard != 'runtime-a' && matrix.shard != 'runtime-b' && matrix.shard != 'topology' && matrix.shard != 'invariants-jwt') || steps.queue-inputs.outcome == 'success')
-        run: |
-          set -euo pipefail
-          umask 077
-          # Keep the frozen count and canonical set admission before body execution.
-          test -n "${{ matrix.expected-nodes }}" || { echo "CURRENT_COLLECTION_NOT_FROZEN"; exit 1; }
-          test -s "$RUNNER_TEMP/profile-${{ matrix.shard }}.tests" || { echo "shard ${{ matrix.shard }} argfile missing/empty; refusing to fall back to full collection"; exit 1; }
-          # F-02 (R6R2): shard-verify refusals echo identities (nodeid/file
-          # examples) — raw stdout/stderr goes to private runner staging; the
-          # console sees only the fixed refusal category and the step fails.
-          if ! python tools/ci/prepare_test_evidence.py shard-verify --plan "$RUNNER_TEMP/supply-plan.json" --shard "${{ matrix.shard }}" --argfile "$RUNNER_TEMP/profile-${{ matrix.shard }}.tests" --expected-files "${{ matrix.expected-files }}" --diagnostics-file "$RUNNER_TEMP/gate-verify-files.diag.json" > "$RUNNER_TEMP/gate-verify-files.log" 2>&1; then
-            echo "shard-verify (file gate) REFUSED: $(grep -oE 'REFUSED: [A-Z_]+' "$RUNNER_TEMP/gate-verify-files.log" | head -1 | cut -d' ' -f2 || echo category-unavailable)"
-            exit 1
-          fi
-          echo "shard-verify (file gate): membership exact"
-          mapfile -t TEST_FILES < "$RUNNER_TEMP/profile-${{ matrix.shard }}.tests"
-          test "${#TEST_FILES[@]}" -gt 0 || exit 1
-          cd backend
-          set -a; . "$RUNNER_TEMP/c91-test-env.sh"; set +a
-          case "${{ matrix.shard }}" in
-            topology|task-managed-pg) export MPANGO_ALLOW_TEMP_DB_CREATE=1 ;;
-            runtime-b)
-              export HYPOTHESIS_STORAGE_DIRECTORY="$RUNNER_TEMP/rc4-queue-private/hypothesis-storage"
-              mkdir -m 700 -p "$HYPOTHESIS_STORAGE_DIRECTORY"
-              ;;
-            invariants-jwt)
-              export MPANGO_ENV=staging EMAIL_PROVIDER=dev_sink EMAIL_DELIVERY_MODE=dev_sink
-              export AUDIT_FINITE_APP_URL="$DATABASE_URL"
-              : "${AUDIT_FINITE_PRIVATE:?queue input producer missing}" "${STAFF_M1_PRIVATE_DIR:?queue input producer missing}"
-              ;;
-          esac
-          case "${{ matrix.shard }}" in
-            task-managed-pg) export C91_R3_RESOURCE_ROOT="$RUNNER_TEMP/c91-resource-root"; mkdir -p "$C91_R3_RESOURCE_ROOT"; chmod 700 "$C91_R3_RESOURCE_ROOT" ;;
-          esac
-          case "${{ matrix.shard }}" in
-            runtime-a|runtime-b|topology|invariants-jwt)
-              python ../tools/ci/prepare_test_evidence.py queue-runtime-env --mode verify --repo-root "$GITHUB_WORKSPACE" --task-root "$RUNNER_TEMP/rc4-queue-private" --shard "${{ matrix.shard }}"
-              ;;
-          esac
-          # R6R4: backend/pytest.ini addopts carries -v, so a single CLI -q
-          # cancels to verbosity 0 and --collect-only emits the verbose tree
-          # (run37713568999 gate refusals). The explicit numeric verbosity
-          # locks the plain-nodeid collect format the frozen canonical
-          # parses, regardless of ini -v or injected PYTEST_ADDOPTS; ini
-          # addopts (incl. --strict-markers) still apply unchanged.
-          if ! poetry run pytest --collect-only --verbosity=-1 "${TEST_FILES[@]}" > "$RUNNER_TEMP/collect-${{ matrix.shard }}.txt" 2> "$RUNNER_TEMP/collect-${{ matrix.shard }}.err"; then
-            echo "collect-only FAILED (raw output in private runner staging)"
-            exit 1
-          fi
-          cd ..
-          if ! python tools/ci/prepare_test_evidence.py shard-verify --plan "$RUNNER_TEMP/supply-plan.json" --shard "${{ matrix.shard }}" --argfile "$RUNNER_TEMP/profile-${{ matrix.shard }}.tests" --expected-files "${{ matrix.expected-files }}" --collect "$RUNNER_TEMP/collect-${{ matrix.shard }}.txt" --expected-nodes "${{ matrix.expected-nodes }}" --diagnostics-file "$RUNNER_TEMP/gate-verify-nodes.diag.json" > "$RUNNER_TEMP/gate-verify-nodes.log" 2>&1; then
-            echo "shard-verify (node gate) REFUSED: $(grep -oE 'REFUSED: [A-Z_]+' "$RUNNER_TEMP/gate-verify-nodes.log" | head -1 | cut -d' ' -f2 || echo category-unavailable)"
-            exit 1
-          fi
-          echo "shard-verify (node gate): canonical nodeid set exact"
-
-      - name: Verify dedicated partition and approved evidence reuse
-        id: reuse-admission
-        if: steps.provision.outcome == 'success'
-        run: |
-          set -euo pipefail
-          umask 077
-          if ! python tools/ci/prepare_test_evidence.py dedicated-verify --plan "$RUNNER_TEMP/supply-plan.json" --include-families --diagnostics-file "$RUNNER_TEMP/dedicated.diag.json" > "$RUNNER_TEMP/dedicated.log" 2>&1; then
-            echo "dedicated-verify REFUSED"
-            exit 1
-          fi
-          # Fixed reviewed product objects are the whole-source authority.
-          if ! python tools/ci/prepare_test_evidence.py verify-reuse --coverage docs/releases/mvp-20261031/VERIFICATION-COVERAGE.json --repo-root . --approved-ref 590e63f2b6e7e94c300269e731919c2c1862f824 --result-file "$RUNNER_TEMP/reuse-result.json" > "$RUNNER_TEMP/reuse.log" 2>&1; then
-            echo "verify-reuse REFUSED"
-            exit 1
-          fi
-          echo "reuse admission accepted in bounded scope; rcj full node coverage remains GAP"
-
-      - name: Run shard test body (single pytest invocation)
-        if: steps.provision.outcome == 'success' && steps.reuse-admission.outcome == 'success' && ((matrix.shard != 'runtime-a' && matrix.shard != 'runtime-b' && matrix.shard != 'topology' && matrix.shard != 'invariants-jwt') || steps.queue-inputs.outcome == 'success')
-        working-directory: backend
-        run: |
-          set -euo pipefail
-          umask 077
-          python ../tools/ci/prepare_test_evidence.py shard-verify --plan "$RUNNER_TEMP/supply-plan.json" --shard "${{ matrix.shard }}" --argfile "$RUNNER_TEMP/profile-${{ matrix.shard }}.tests" --expected-files "${{ matrix.expected-files }}" > "$RUNNER_TEMP/body-file-gate.log" 2>&1
-          mapfile -t TEST_FILES < "$RUNNER_TEMP/profile-${{ matrix.shard }}.tests"
-          test "${#TEST_FILES[@]}" -gt 0 || exit 1
-          set -a; . "$RUNNER_TEMP/c91-test-env.sh"; set +a
-          case "${{ matrix.shard }}" in
-            topology|task-managed-pg) export MPANGO_ALLOW_TEMP_DB_CREATE=1 ;;
-            runtime-b)
-              export HYPOTHESIS_STORAGE_DIRECTORY="$RUNNER_TEMP/rc4-queue-private/hypothesis-storage"
-              mkdir -m 700 -p "$HYPOTHESIS_STORAGE_DIRECTORY"
-              ;;
-            invariants-jwt)
-              export MPANGO_ENV=staging EMAIL_PROVIDER=dev_sink EMAIL_DELIVERY_MODE=dev_sink
-              export AUDIT_FINITE_APP_URL="$DATABASE_URL"
-              : "${AUDIT_FINITE_PRIVATE:?queue input producer missing}" "${STAFF_M1_PRIVATE_DIR:?queue input producer missing}"
-              ;;
-          esac
-          case "${{ matrix.shard }}" in
-            task-managed-pg) export C91_R3_RESOURCE_ROOT="$RUNNER_TEMP/c91-resource-root"; mkdir -p "$C91_R3_RESOURCE_ROOT"; chmod 700 "$C91_R3_RESOURCE_ROOT" ;;
-          esac
-          case "${{ matrix.shard }}" in
-            runtime-a|runtime-b|topology|invariants-jwt)
-              python ../tools/ci/prepare_test_evidence.py queue-runtime-env --mode verify --repo-root "$GITHUB_WORKSPACE" --task-root "$RUNNER_TEMP/rc4-queue-private" --shard "${{ matrix.shard }}"
-              ;;
-          esac
-          poetry run python - "$RUNNER_TEMP/connections-${{ matrix.shard }}.csv" <<'PYOBS' &
-          import csv, os, sys, time
-          import psycopg2
-          out_path = sys.argv[1]
-          dsn = os.environ.get("TEST_ADMIN_DATABASE_URL", "")
-          if not dsn:
-              sys.exit(0)
-          DETAIL = ("SELECT COALESCE(datname,''), COALESCE(usename,''), COALESCE(application_name,''), "
-                    "COALESCE(state,''), COALESCE(wait_event_type,''), count(*) "
-                    "FROM pg_stat_activity GROUP BY 1,2,3,4,5")
-          TOTAL = "SELECT count(*) FROM pg_stat_activity"
-          with open(out_path, "w", newline="") as fh:
-              w = csv.writer(fh)
-              w.writerow(["kind","ts","datname","usename","application_name","state","wait_event_type","connections"])
-              while True:
+          import ctypes, errno, hashlib, http.client, json, os, platform, re, ssl, subprocess, sys, tempfile, time, tomllib
+          from pathlib import Path
+          from urllib.parse import urlsplit, unquote
+          from pip._vendor.packaging.markers import Marker, default_environment
+          from pip._vendor.packaging.tags import sys_tags, cpython_tags, compatible_tags
+          from pip._vendor.packaging.utils import canonicalize_name as norm, parse_wheel_filename
+          from pip._vendor.packaging.version import Version
+          from pip._vendor.packaging.specifiers import SpecifierSet
+          start=time.monotonic()
+          def emit(phase,**data):
+              print(json.dumps(dict(phase=phase,ms=int((time.monotonic()-start)*1000),**data)),flush=True)
+          class Refusal(Exception): pass
+          def need(ok,code):
+              if not ok: raise Refusal(code)
+          def sha(b): return hashlib.sha256(b).hexdigest()
+          def sources():
+              lock=Path('poetry.lock').read_bytes()
+              need(sha(lock)=='59fb28bb025f33292c6877426d287112fc9a6817119b846644ec6edd7588fb8a','LOCK_DRIFT')
+              need(sha(Path('pyproject.toml').read_bytes())=='7338eb027f1ac1e0137bb86f317f95df971eda349a8489841a758c9ce227c42e','PROJECT_DRIFT')
+              return lock
+          def applies(p,target):
+              m=p.get('markers',{})
+              for g in set(p['groups']) & {'main','dev','test'}:
+                  expr=m.get(g) if isinstance(m,dict) else m
+                  if expr is None or Marker(expr).evaluate(target): return True
+              return False
+          def resolve(lock,target):
+              chosen={}
+              for p in tomllib.loads(lock.decode())['package']:
+                  need(not p['optional'],'OPTIONAL')
+                  if not applies(p,target): continue
+                  n=norm(p['name'])
+                  need(n not in chosen and n!='pip','DUPLICATE_LOCK')
+                  chosen[n]=p
+              pairs=''.join(n+'=='+chosen[n]['version']+'\n' for n in sorted(chosen))
+              need(len(chosen)==116 and sha(pairs.encode())=='a9846b5b2da436e032020f12666623eaea4f35c4325c4890e977ba9cecc0fd3f','PAIR_SET')
+              return chosen
+          def wheel(p,f,ranks):
+              need(re.fullmatch(r'[A-Za-z0-9._+-]+\.whl',f),'WHEEL_ONLY')
+              name,version,_,tags=parse_wheel_filename(f)
+              need(name==norm(p['name']) and version==Version(p['version']),'WHEEL_ID')
+              rank=min((ranks[t] for t in tags if t in ranks),default=None)
+              if rank is None: return None
+              hashes=[x['hash'] for x in p['files'] if x['file']==f]
+              need(len(hashes)==1 and re.fullmatch('sha256:[a-f0-9]{64}',hashes[0]),'NOT_LOCKED')
+              if name=='botocore':
+                  need((f,hashes[0])==('botocore-1.42.43-py3-none-any.whl','sha256:1c0e30f62e274978ac3bcab253e3a859febea634b72b5e343589db7d17f83cd6'),'BOTOCORE')
+              return rank,hashes[0]
+          def validate(rows,plan,ranks):
+              checked={}
+              for n,v,f,h in rows:
+                  need(n in plan and v==plan[n]['version'],'UNEXPECTED_PAIR')
+                  need(n not in checked,'DUPLICATE')
+                  spec=wheel(plan[n],f,ranks)
+                  need(spec is not None,'PLATFORM')
+                  need(h==spec[1],'DIGEST')
+                  checked[n]=(f,h)
+              need(checked.keys()==plan.keys(),'MISSING')
+              return checked
+          def preferred(p,ranks):
+              options=[]
+              for row in p['files']:
+                  f=row['file']
+                  if not f.endswith('.whl'): continue
+                  item=wheel(p,f,ranks)
+                  if item: options.append((item[0],f,item[1]))
+              need(options,'NO_WHEEL')
+              return min(options)[1:]
+          def reference(plan):
+              # Derive a comparison only. Never use this ranking for actual selection.
+              ps=[]
+              for minor in range(39,4,-1):
+                  ps.append('manylinux_2_%d_x86_64'%minor)
+                  if minor in (17,12,5): ps.append('manylinux'+{17:'2014',12:'2010',5:'1'}[minor]+'_x86_64')
+              ps.append('linux_x86_64')
+              ranks={t:i for i,t in enumerate([*cpython_tags((3,12),['cp312'],ps),*compatible_tags((3,12),'cp312',ps)])}
+              ref={n:preferred(p,ranks) for n,p in plan.items()}
+              text=''.join('\t'.join([n,plan[n]['version'],*ref[n]])+'\n' for n in sorted(ref))
+              need(sha(text.encode())=='9bba4c1b4f12796cca76ddbbcfef54b6da67e1b176500b32dff69655e63d4f0d','REFERENCE_UNKNOWN')
+              return ref
+          def official(url,f):
+              u=urlsplit(url)
+              need(u.scheme=='https' and u.netloc=='files.pythonhosted.org' and not u.query and not u.fragment
+                   and re.fullmatch('/packages/[a-zA-Z0-9._%+/-]+',u.path)
+                   and unquote(u.path.rsplit('/',1)[1])==f and '..' not in u.path.split('/'),'FILE_ORIGIN')
+              return u.path
+          def fetch(n,p,choice,dest,tls):
+              f,h=choice
+              def get(host,path,accept):
+                  conn=http.client.HTTPSConnection(host,context=tls,timeout=120)
                   try:
-                      conn = psycopg2.connect(dsn, application_name="c91_observer")
-                      conn.set_session(readonly=True, autocommit=True)
-                      with conn.cursor() as cur:
-                          cur.execute(TOTAL)
-                          w.writerow(["total", time.time(), "", "", "", "", "", cur.fetchone()[0]])
-                          cur.execute(DETAIL)
-                          for row in cur.fetchall():
-                              w.writerow(["detail", time.time()] + list(row))
-                      fh.flush()
-                      conn.close()
-                  except Exception:
-                      pass
-                  time.sleep(5)
-          PYOBS
-          OBS_PID=$!
-          OBSERVER_ARGS=()
-          if [ "${{ matrix.shard }}" = runtime-a ]; then
-            export PYTHONPATH="$PWD/../tools/ci${PYTHONPATH:+:$PYTHONPATH}"
-            OBSERVER_ARGS=(-p rc4_staff_credential_observer)
-          fi
-          echo "shard ${{ matrix.shard }} test body started (raw pytest output goes to private runner staging, never to this console)"
-          set +e
-          timeout --signal=INT --kill-after=60s ${{ matrix.pytest-timeout }} poetry run pytest "${OBSERVER_ARGS[@]}" "${TEST_FILES[@]}" -q --tb=short --junitxml=../junit-${{ matrix.shard }}.xml > "$RUNNER_TEMP/pytest-stdout.txt" 2> "$RUNNER_TEMP/pytest-stderr.txt"
-          rc=$?
-          set -e
-          kill "$OBS_PID" 2>/dev/null || true
-          wait "$OBS_PID" 2>/dev/null || true
-          [ -s "$RUNNER_TEMP/connections-${{ matrix.shard }}.csv" ] || echo "observation_absent" > "$RUNNER_TEMP/connections-${{ matrix.shard }}.csv"
-          echo "$rc" > "$RUNNER_TEMP/pytest-rc.txt"
-          echo "shard ${{ matrix.shard }} pytest rc=$rc"
-          exit "$rc"
-
-      - name: Reconcile junit against the frozen collect (fail-closed closure)
-        if: always()
-        run: |
-          RC_ARG="$(cat "$RUNNER_TEMP/pytest-rc.txt" 2>/dev/null || echo never_ran)"
-          # F-02 (R6R2): refusal detail (unknown/ambiguous identities,
-          # not-run examples) stays in private staging; the console sees the
-          # fixed category only.
-          if python tools/ci/prepare_test_evidence.py reconcile-junit --junit "junit-${{ matrix.shard }}.xml" --collect "$RUNNER_TEMP/collect-${{ matrix.shard }}.txt" --shard "${{ matrix.shard }}" --pytest-rc "$RC_ARG" --receipt "$RUNNER_TEMP/reconcile-${{ matrix.shard }}.json" --not-run-file "$RUNNER_TEMP/not-run-${{ matrix.shard }}.nodeids.txt" --diagnostics-file "$RUNNER_TEMP/reconcile-${{ matrix.shard }}.diag.json" > "$RUNNER_TEMP/reconcile-${{ matrix.shard }}.log" 2>&1; then
-            echo "reconcile complete: receipt + not-run list recorded"
-          else
-            echo "reconcile REFUSED: $(grep -oE 'REFUSED: [A-Z_]+' "$RUNNER_TEMP/reconcile-${{ matrix.shard }}.log" | head -1 | cut -d' ' -f2 || echo category-unavailable) — recording an evidence gap"
-            echo "reconcile_refused" > "$RUNNER_TEMP/GAP-reconcile.txt"
-          fi
-
-      - name: Close registered queue input files after native children
-        id: queue-closeout
-        if: always() && steps.queue-inputs.outcome == 'success'
-        run: |
-          set -euo pipefail
-          umask 077
-          python tools/ci/prepare_test_evidence.py queue-runtime-env --mode closeout --repo-root "$GITHUB_WORKSPACE" --task-root "$RUNNER_TEMP/rc4-queue-private" --shard "${{ matrix.shard }}" --receipt "$RUNNER_TEMP/rc4-queue-closeout.json" > "$RUNNER_TEMP/queue-closeout.log" 2>&1
-
-      - name: Sanitize shard evidence for publication (fail-closed)
-        if: always()
-        run: |
-          set -u
-          PUB="$RUNNER_TEMP/publish"
-          mkdir -p "$PUB"
-          SECRETS="${CI_CREDENTIALS_FILE:-}"
-          if [ -z "$SECRETS" ] || [ ! -s "$SECRETS" ]; then
-            echo "task credential store missing/empty — refusing the ENTIRE payload outlet (no admin-only fallback)"
-            python tools/ci/prepare_test_evidence.py refusal-receipt --reason secrets_store_unavailable --out "$PUB/publication-refusal.json" || true
-            echo "publication_refused_all" > "$RUNNER_TEMP/GAP-publication.txt"
-            cp "$RUNNER_TEMP"/GAP-*.txt "$PUB"/ 2>/dev/null || true
-            exit 0
-          fi
-          # R6R3: store-INTEGRITY gate stays FIRST for every payload —
-          # including valid empty logs (the sanitizer's empty-log branch
-          # must never be reachable under an incomplete store). Mirrors the
-          # tool's --require-keys set at the outlet. R6R5 (E-02): the
-          # synthetic test-admin channel joins the required set — a store
-          # that was never registered with MPANGO_TEST_ADMIN_PASSWORD means
-          # the run could not have supplied what the S6E tests consume, so
-          # the WHOLE outlet refuses rather than publish evidence from an
-          # unsupplied credential channel.
-          for req_key in MIGRATE_PASSWORD APP_PASSWORD OPERATOR_PASSWORD REPORTING_PASSWORD SECRET_KEY MPANGO_TEST_ADMIN_PASSWORD; do
-            if ! grep -q "^${req_key}=" "$SECRETS"; then
-              echo "task credential store incomplete (missing ${req_key}) — refusing the ENTIRE payload outlet"
-              python tools/ci/prepare_test_evidence.py refusal-receipt --reason secrets_store_incomplete --out "$PUB/publication-refusal.json" || true
-              echo "publication_refused_all" > "$RUNNER_TEMP/GAP-publication.txt"
-              cp "$RUNNER_TEMP"/GAP-*.txt "$PUB"/ 2>/dev/null || true
-              exit 0
-            fi
-          done
-          # This value is job env, not a required key in the role store.
-          # Check it before even an empty log can reach the outlet.
-          if [ -z "${CI_REDIS_PASSWORD:-}" ]; then
-            echo "Redis secret channel unavailable — refusing the ENTIRE payload outlet"
-            python tools/ci/prepare_test_evidence.py refusal-receipt --reason redis_secret_channel_unavailable --out "$PUB/publication-refusal.json" || true
-            echo "publication_refused_all" > "$RUNNER_TEMP/GAP-publication.txt"
-            cp "$RUNNER_TEMP"/GAP-*.txt "$PUB"/ 2>/dev/null || true
-            exit 0
-          fi
-          # R6R5 (E-02): the sanitizer's required-key set (tool-level, per
-          # call) now includes MPANGO_TEST_ADMIN_PASSWORD alongside the
-          # frozen five; the two lists stay in lockstep with the outlet
-          # gate above.
-          REQUIRE_KEYS="MIGRATE_PASSWORD,APP_PASSWORD,OPERATOR_PASSWORD,REPORTING_PASSWORD,SECRET_KEY,MPANGO_TEST_ADMIN_PASSWORD"
-          sanitize() {
-            src="$1"; dst="$2"; required="$3"; allow_empty="${4:-no}"
-            if [ ! -f "$src" ]; then
-              if [ "$required" = "required" ]; then
-                echo "required input absent: $src — recording an evidence gap (absence is not completeness)"
-                echo "required_input_absent" > "$RUNNER_TEMP/GAP-$dst.txt"
-              else
-                echo "skip (absent, optional): $src"
-              fi
-              return 0
-            fi
-            EXTRA_ARGS="--require-keys $REQUIRE_KEYS"
-            if [ "$allow_empty" = "allow-empty" ]; then
-              EXTRA_ARGS="$EXTRA_ARGS --allow-empty"
-            fi
-            if python tools/ci/prepare_test_evidence.py sanitize --input "$src" --output "$PUB/$dst" --receipt "$PUB/$dst.receipt.json" --secrets-file "$SECRETS" --extra-env CI_PG_ADMIN_PASSWORD,CI_REDIS_PASSWORD $EXTRA_ARGS; then
-              echo "sanitized: $dst"
-            else
-              echo "sanitize REFUSED for $src — recording an evidence gap; the raw file is NOT uploaded"
-              echo "sanitize_refused" > "$RUNNER_TEMP/GAP-$dst.txt"
-            fi
-          }
-          sanitize "junit-${{ matrix.shard }}.xml" "junit-${{ matrix.shard }}.sanitized.xml" required
-          sanitize "$RUNNER_TEMP/collect-${{ matrix.shard }}.txt" "collect-${{ matrix.shard }}.sanitized.txt" required
-          sanitize "$RUNNER_TEMP/shard-plan.receipt.json" "shard-plan-${{ matrix.shard }}.sanitized.json" required
-          sanitize "$RUNNER_TEMP/supply-plan.json" "supply-plan-${{ matrix.shard }}.sanitized.json" required
-          # F-01 (R6R2): shell redirection creates these files even on a
-          # quiet run — an EXISTING zero-byte log is valid evidence (the
-          # sanitizer acknowledges it with an honest empty receipt); a
-          # MISSING file above is still a required-input GAP.
-          sanitize "$RUNNER_TEMP/pytest-stdout.txt" "pytest-stdout-${{ matrix.shard }}.sanitized.txt" required allow-empty
-          sanitize "$RUNNER_TEMP/pytest-stderr.txt" "pytest-stderr-${{ matrix.shard }}.sanitized.txt" required allow-empty
-          sanitize "$RUNNER_TEMP/reconcile-${{ matrix.shard }}.json" "reconcile-${{ matrix.shard }}.sanitized.json" optional
-          sanitize "$RUNNER_TEMP/not-run-${{ matrix.shard }}.nodeids.txt" "not-run-${{ matrix.shard }}.sanitized.nodeids.txt" optional
-          sanitize "$RUNNER_TEMP/connections-${{ matrix.shard }}.csv" "connections-${{ matrix.shard }}.sanitized.csv" optional
-          # F-02 (R6R2): the tool diagnostic logs (gate/reconcile raw output
-          # and identity-bearing diagnostics) are published ONLY through this
-          # sanitizer channel, never to the console
-          sanitize "$RUNNER_TEMP/gate-verify-files.log" "gate-verify-files-${{ matrix.shard }}.sanitized.log" optional allow-empty
-          sanitize "$RUNNER_TEMP/gate-verify-nodes.log" "gate-verify-nodes-${{ matrix.shard }}.sanitized.log" optional allow-empty
-          sanitize "$RUNNER_TEMP/collect-${{ matrix.shard }}.err" "collect-${{ matrix.shard }}.sanitized.err" optional allow-empty
-          sanitize "$RUNNER_TEMP/reconcile-${{ matrix.shard }}.log" "reconcile-${{ matrix.shard }}.sanitized.log" optional allow-empty
-          sanitize "$RUNNER_TEMP/gate-verify-files.diag.json" "gate-verify-files-${{ matrix.shard }}.sanitized.diag.json" optional allow-empty
-          sanitize "$RUNNER_TEMP/gate-verify-nodes.diag.json" "gate-verify-nodes-${{ matrix.shard }}.sanitized.diag.json" optional allow-empty
-          sanitize "$RUNNER_TEMP/reconcile-${{ matrix.shard }}.diag.json" "reconcile-${{ matrix.shard }}.sanitized.diag.json" optional allow-empty
-          sanitize "$RUNNER_TEMP/rc4-queue-private/receipt.json" "queue-inputs-${{ matrix.shard }}.sanitized.json" optional
-          sanitize "$RUNNER_TEMP/rc4-queue-closeout.json" "queue-closeout-${{ matrix.shard }}.sanitized.json" optional
-          cp "$RUNNER_TEMP"/GAP-*.txt "$PUB"/ 2>/dev/null || true
-
-      - name: Upload sanitized shard evidence (never masks the test rc)
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: test-evidence-${{ matrix.shard }}-run${{ github.run_id }}-attempt${{ github.run_attempt }}
-          if-no-files-found: error
-          path: ${{ runner.temp }}/publish
-
-      - name: Cleanup task-owned resources (exact IDs re-verified before removal)
-        if: always()
-        run: |
-          set -u
-          if [ "${{ steps.queue-inputs.outcome }}" = success ] && [ "${{ steps.queue-closeout.outcome }}" != success ]; then
-            echo "queue_child_or_input_closeout_unproven" > "$RUNNER_TEMP/GAP-queue-closeout.txt"
-            echo "QUEUE_CLOSEOUT_UNPROVEN: preserve registered resources and private inputs; no guessed process cleanup"
-            exit 1
-          fi
-          fail=0
-          for cid_name in CI_PG_CONTAINER_ID CI_REDIS_CONTAINER_ID; do
-            cid="${!cid_name:-}"
-            if [ -n "$cid" ]; then
-              label="$(docker inspect --format '{{ index .Config.Labels "mpango.owner" }}|{{ index .Config.Labels "mpango.task" }}' "$cid" 2>/dev/null || true)"
-              if [ -n "${CI_TASK_LABEL:-}" ] && [ "$label" = "$CI_OWNER_LABEL|$CI_TASK_LABEL" ]; then
-                docker rm -f -v "$cid" || fail=1
-              else
-                echo "container $cid has mismatched/unknown owner/task labels — NOT removed (exact-ID discipline, no prune/prefix deletion)"
-                fail=1
-              fi
-            fi
-          done
-          if [ -n "${CI_CREDENTIALS_FILE:-}" ]; then
-            rm -f "$CI_CREDENTIALS_FILE" || fail=1
-          fi
-          rm -f "$RUNNER_TEMP/c91-test-env.sh" || fail=1
-          rm -rf "$RUNNER_TEMP/c91-resource-root" || fail=1
-          if [ "$fail" -ne 0 ]; then
-            echo "cleanup_failed" > "$RUNNER_TEMP/GAP-cleanup.txt"
-          fi
-          # Disclosure: on cancellation or a hard job-level timeout this step
-          # may never execute. Hosted runners are decommissioned by the
-          # platform and their containers/filesystems are destroyed with the
-          # VM; no per-item destruction receipt is claimed in that case.
-
-      - name: Assert shard outcome (pytest rc is final; uploads never mask it)
-        if: always()
-        run: |
-          rc="never_ran"
-          if [ -f "$RUNNER_TEMP/pytest-rc.txt" ]; then rc="$(cat "$RUNNER_TEMP/pytest-rc.txt")"; fi
-          gaps=0
-          for g in "$RUNNER_TEMP"/GAP-*.txt; do
-            if [ -e "$g" ]; then gaps=$((gaps+1)); fi
-          done
-          if [ "$rc" != "0" ]; then
-            echo "shard ${{ matrix.shard }} pytest rc=$rc (124=outer timeout) — the job FAILS regardless of upload outcomes"
-            exit 1
-          fi
-          if [ "$gaps" -ne 0 ]; then
-            echo "evidence gaps present ($gaps): sanitized publication incomplete on a green run — the job FAILS"
-            exit 1
-          fi
-          echo "shard ${{ matrix.shard }} green with complete sanitized evidence"
-
-  # Build: Docker image
-  # ---------------------------------------------------------------------------
-  build:
-    name: Build Docker Image
-    needs: test
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish == true && needs.test.result == 'success' }}
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      packages: write
-
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
-
-      - name: Log in to Container Registry
-        uses: docker/login-action@v3
-        with:
-          registry: ${{ env.REGISTRY }}
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Extract metadata
-        id: meta
-        uses: docker/metadata-action@v5
-        with:
-          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
-          tags: |
-            type=sha,prefix=staging-
-            type=raw,value=staging-latest
-
-      - name: Build and push
-        uses: docker/build-push-action@v5
-        with:
-          context: ./backend
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-
-      - name: Build Integrity Gate (Verify Scripts Exist)
-        run: |
-          IMAGE="${{ steps.meta.outputs.tags }}"
-          echo "Verifying critical files in $IMAGE..."
-
-          # Verify seed_demo_data.py exists (required for staging data seeding)
-          echo "Checking /app/scripts/seed_demo_data.py..."
-          docker run --rm $IMAGE ls -la /app/scripts/seed_demo_data.py
-
-          # Verify create_wholesaler.py exists (required for tenant creation)
-          echo "Checking /app/scripts/create_wholesaler.py..."
-          docker run --rm $IMAGE ls -la /app/scripts/create_wholesaler.py
-
-          # Verify onboard_tenant.py exists (required for tenant onboarding)
-          echo "Checking /app/scripts/onboard_tenant.py..."
-          docker run --rm $IMAGE ls -la /app/scripts/onboard_tenant.py
-
-          echo "✅ Build integrity gate passed - all critical scripts verified"
-
-  # ---------------------------------------------------------------------------
-  # Deploy: (mock) — outputs instructions for manual staging deploy
-  # ---------------------------------------------------------------------------
-  deploy:
-    name: Deploy to Staging
-    needs: [test, build]
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish == true && needs.test.result == 'success' && needs.build.result == 'success' }}
-    runs-on: ubuntu-latest
-    environment: staging
-
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Staging deployment summary
-        run: |
-          echo "============================================="
-          echo "  Mpango ERP — Staging Deployment Ready"
-          echo "============================================="
-          echo ""
-          echo "Image: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:staging-latest"
-          echo "Commit: ${{ github.sha }}"
-          echo ""
-          echo "To deploy manually:"
-          echo "  1. SSH into staging server"
-          echo "  2. docker pull ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:staging-latest"
-          echo "  3. docker compose -f docker-compose.prod.yml up -d"
-          echo "  4. bash scripts/reset-staging.sh  # (first time only)"
-          echo ""
-          echo "Or use the production-like local run:"
-          echo "  docker compose -f docker-compose.prod.yml --env-file .env.prod up -d --build"
-          echo ""
+                      conn.request('GET',path,headers={'Accept':accept})
+                      res=conn.getresponse()
+                      need(res.status==200,'HTTP_'+str(res.status//100)+'XX')
+                      if host=='pypi.org':
+                          need(res.headers.get_content_type()==accept,'INDEX_TYPE')
+                          return json.load(res)['files']
+                      with (dest/f).open('xb') as out:
+                          while chunk:=res.read(131072): out.write(chunk)
+                  finally: conn.close()
+              entries=get('pypi.org','/simple/'+n+'/','application/vnd.pypi.simple.v1+json')
+              rows=[e for e in entries if e['filename']==f]
+              need(len(rows)==1,'INDEX_ITEM')
+              row=rows[0]
+              need(row.get('yanked',False) is False and 'sha256:'+row['hashes']['sha256']==h,'INDEX_HASH_OR_YANK')
+              need(SpecifierSet(row.get('requires-python') or '').contains(platform.python_version()),'REQUIRES_PYTHON')
+              get('files.pythonhosted.org',official(row['url'],f),'application/octet-stream')
+              need(filehash(dest/f)==h,'DIGEST')
+          def filehash(path):
+              with path.open('rb') as stream: return 'sha256:'+hashlib.file_digest(stream,'sha256').hexdigest()
+          def audit(dest,plan,ranks,selected):
+              rows=[]
+              for path in dest.iterdir():
+                  need(path.is_file() and not path.is_symlink() and path.suffix=='.whl','WHEEL_ONLY')
+                  n,v,_,_=parse_wheel_filename(path.name)
+                  rows.append((n,str(v),path.name,filehash(path)))
+              need(validate(rows,plan,ranks)==selected,'FILE_SET')
+          def environment(rows,expected,pip_version=None):
+              actual={}
+              for key,v in rows:
+                  n=norm(key)
+                  need(n not in actual,'DUPLICATE_INSTALLED')
+                  actual[n]=v
+              pip=actual.pop('pip',None)
+              need(pip and (pip_version is None or pip_version==pip),'PIP_DRIFT')
+              need(actual==expected,'INSTALLED_SET')
+              return pip
+          def no_changes(raw):
+              lines=[s.strip() for s in raw.splitlines() if s.strip()]
+              need(lines==[b'Installing dependencies from lock file',b'No dependencies to install or update'],'POETRY_NOT_PROVEN_NOOP')
+          def check_rc(rc):
+              if rc: raise SystemExit(rc if rc>0 else 128-rc)
+          # No network on subprocess paths. Linux filter applies only to the child
+          # and descendants; no privilege escalation or machine-wide changes.
+          def offline_child():
+              lib=ctypes.CDLL('libseccomp.so.2')
+              ptr=ctypes.c_void_p
+              lib.seccomp_init.restype=ptr
+              ctx=lib.seccomp_init(0x7fff0000)
+              if not ctx: raise RuntimeError()
+              for name in (b'connect',b'sendto',b'sendmsg',b'sendmmsg',b'io_uring_setup'):
+                  nr=lib.seccomp_syscall_resolve_name(name)
+                  if nr<0 or lib.seccomp_rule_add(ptr(ctx),0x50000|errno.EPERM,nr,0): raise RuntimeError()
+              if lib.seccomp_load(ptr(ctx)): raise RuntimeError()
+              lib.seccomp_release(ptr(ctx))
+          def main():
+              need(sys.implementation.name=='cpython' and sys.version_info[:2]==(3,12) and sys.platform=='linux'
+                   and platform.machine()=='x86_64' and sys.maxsize>2**32,'PLATFORM')
+              root=Path(tempfile.mkdtemp(dir=os.environ['RUNNER_TEMP']))
+              dest=root/'wheels'
+              dest.mkdir(mode=0o700)
+              need(not list(dest.iterdir()) and not Path('.venv').exists(),'NOT_COLD')
+              px=Path(os.environ['RUNNER_TEMP'])/'wheel-tool'/'bin'/'poetry'
+              env=dict(HOME=str(root),PATH=os.environ['PATH'],TMPDIR=str(root),LANG='C.UTF-8',
+                       POETRY_CACHE_DIR=str(root/'cache'),POETRY_VIRTUALENVS_PATH=str(root/'envs'),
+                       PIP_CONFIG_FILE=os.devnull,PIP_NO_INDEX='1',PIP_NO_CACHE_DIR='1',PIP_DISABLE_PIP_VERSION_CHECK='1',
+                       POETRY_REQUESTS_TIMEOUT='120',POETRY_REQUESTS_MAX_RETRIES='2')
+              def step(phase,args):
+                  emit(phase,event='start')
+                  result=subprocess.run(args,env=env,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,
+                                        stderr=subprocess.STDOUT,close_fds=True,preexec_fn=offline_child)
+                  emit(phase,event='end',rc=result.returncode)
+                  check_rc(result.returncode)
+                  return result.stdout
+              lock=sources()
+              step('lock',[px,'check','--lock'])
+              step('select',[px,'env','use',sys.executable])
+              def interpreter():
+                  exe=Path(step('env_path',[px,'env','info','--executable']).decode().strip())
+                  need(exe.is_absolute() and exe.parent.resolve().parent.parent==root/'envs','WRONG_VENV')
+                  return exe
+              py=interpreter()
+              def snapshot(phase,expected,tool=None):
+                  sources()
+                  script=('import importlib.metadata as m,json,sys;print(json.dumps([sys.prefix,sys.version,'
+                          '[[p.metadata["Name"],p.version] for p in m.distributions()]]))')
+                  prefix,version,rows=json.loads(step(phase,[py,'-I','-c',script]))
+                  need(Path(prefix).resolve()==py.parent.parent.resolve() and version==sys.version,'ENV_CHANGED')
+                  return environment(rows,expected,tool)
+              tool=snapshot('new_env',{})
+              need(re.fullmatch('[0-9.]+',tool),'PIP_VERSION')
+              emit('tool',pip=tool,python=platform.python_version(),poetry='2.2.1')
+              plan=resolve(lock,default_environment())
+              versions={n:p['version'] for n,p in plan.items()}
+              ref=reference(plan)
+              ranks={t:i for i,t in enumerate(sys_tags())}
+              selected={n:preferred(p,ranks) for n,p in plan.items()}
+              tls=ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+              tls.load_verify_locations(cafile='/etc/ssl/certs/ca-certificates.crt')
+              emit('fetch',event='start',count=len(plan))
+              for i,n in enumerate(sorted(plan),1):
+                  f,h=selected[n]
+                  if ref[n]!=selected[n]: emit('r6_difference',prior=ref[n][0],prior_hash=ref[n][1],file=f,digest=h)
+                  emit('fetch',event='begin_file',file=f,index=i)
+                  fetch(n,plan[n],selected[n],dest,tls)
+                  emit('fetch',event='verified',file=f,digest=h,index=i)
+              audit(dest,plan,ranks,selected)
+              req=root/'locked.txt'
+              req.write_text(''.join(n+'=='+versions[n]+' --hash='+selected[n][1]+'\n' for n in sorted(plan)))
+              snapshot('before_pip',{},tool)
+              step('wheel_install',[py,'-I','-m','pip','--isolated','--disable-pip-version-check','--no-cache-dir',
+                        'install','--no-index','--no-deps','--only-binary=:all:','--require-hashes','--find-links',dest,'-r',req])
+              snapshot('after_pip',versions,tool)
+              audit(dest,plan,ranks,selected)
+              need(interpreter()==py,'WRONG_VENV')
+              no_changes(step('poetry_close',[px,'install','--no-interaction','--no-ansi']))
+              need(interpreter()==py,'WRONG_VENV')
+              snapshot('after_poetry',versions,tool)
+              step('pip_check',[px,'run','pip','check'])
+              snapshot('final',versions,tool)
+              audit(dest,plan,ranks,selected)
+              emit('complete',count=len(plan),pip=tool,network_attempts='unknown',rc=0)
+          if __name__=='__main__':
+              try: main()
+              except Exception as e:
+                  emit('stop',category=str(e) if isinstance(e,Refusal) else type(e).__name__,rc=1)
+                  sys.exit(1)

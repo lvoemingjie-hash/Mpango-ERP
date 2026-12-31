@@ -104,7 +104,7 @@ jobs:
         run: |
           test -n "${{ matrix.expected-nodes }}" || { echo "CURRENT_COLLECTION_NOT_FROZEN: no resource or dependency setup authorized by unknown counts"; exit 1; }
 
-      # setup-python's Poetry cache queries Poetry before restoring the venv.
+      # Each leg owns a new lock-verified environment. Never restore a shared venv.
       - name: Install Poetry
         run: pipx install poetry==2.2.1
 
@@ -112,8 +112,6 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: ${{ env.PYTHON_VERSION }}
-          cache: poetry
-          cache-dependency-path: backend/poetry.lock
 
       - name: Install dependencies
         working-directory: backend
@@ -122,10 +120,7 @@ jobs:
           POETRY_REQUESTS_TIMEOUT: '120'
           POETRY_REQUESTS_MAX_RETRIES: '2'
         run: |
-          poetry check --lock
-          poetry env use "$(command -v python)"
-          poetry install --no-interaction --no-ansi
-          poetry run pip check
+          python -I ../tools/ci/install_locked_wheels.py
 
       - name: Start task-owned Postgres 16 (labeled, exact ID recorded)
         run: |

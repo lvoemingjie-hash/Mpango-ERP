@@ -5354,31 +5354,8 @@ class TestThreeFamilyFiniteCloseout:
         doc = yaml.safe_load(DEPLOY_WF.read_text())
         step = TestR6R5HostedPreconditions._step(doc, "Install dependencies")
         assert step["timeout-minutes"] == 8, "THREE_FAMILY_DOWNLOAD_STEP_BOUND"
-        commands = [line for line in step["run"].splitlines() if line.strip()]
-        assert commands == ["poetry check --lock", 'poetry env use "$(command -v python)"',
-                            "poetry install --no-interaction --no-ansi", "poetry run pip check"]
-        bindir = tmp_path / "bin"
-        bindir.mkdir()
-        poetry = bindir / "poetry"
-        poetry.write_text('#!/bin/bash\nprintf "%s\\n" "$POETRY_REQUESTS_TIMEOUT" '
-                          '"$POETRY_REQUESTS_MAX_RETRIES" "$*" >> "$CAPTURE"\nexit "$FAKE_RC"\n')
-        poetry.chmod(0o755)
-        for code in ("0", "23"):
-            capture, sentinel = tmp_path / (code + ".txt"), tmp_path / (code + ".body")
-            env = dict(os.environ, PATH=str(bindir)+os.pathsep+os.environ["PATH"],
-                       CAPTURE=str(capture), FAKE_RC=code, SENTINEL=str(sentinel))
-            env.update(step.get("env", {}))
-            proc = subprocess.run([BASH, "-e", "-o", "pipefail", "-c",
-                                   step["run"]+'\ntouch "$SENTINEL"\n'], env=env,
-                                  cwd=REPO_ROOT / step["working-directory"], capture_output=True, text=True)
-            calls = capture.read_text().splitlines()
-            assert calls[:3] == ["120", "2", "check --lock"], "THREE_FAMILY_EXECUTED_DOWNLOAD_ENV"
-            if code == "0":
-                assert len(calls) == 12
-                assert calls[8] == "install --no-interaction --no-ansi"
-                assert calls[11] == "run pip check"
-            assert proc.returncode == int(code)
-            assert sentinel.exists() == (code == "0"), "INSTALL_FAILURE_MUST_BLOCK_BODY"
+        _wheel_step(tmp_path)
+        _wheel_step(tmp_path, "1", 23)
         assert step["env"] == {
             "POETRY_REQUESTS_TIMEOUT": "120", "POETRY_REQUESTS_MAX_RETRIES": "2"
         }, "THREE_FAMILY_DOWNLOAD_KEYS_REQUIRED"
@@ -5761,22 +5738,16 @@ class TestRC4CurrentReadOnlyAndDependencyContracts:
         assert poetry < setup < install, "POETRY_MUST_EXIST_BEFORE_CACHE_LOOKUP"
         assert steps[poetry]["run"] == "pipx install poetry==2.2.1"
         assert steps[setup]["uses"] == "actions/setup-python@v5"
-        assert steps[setup]["with"] == {"python-version": "${{ env.PYTHON_VERSION }}", "cache": "poetry", "cache-dependency-path": "backend/poetry.lock"}
+        # Retain the historical cache nodeid. Every leg now starts cold.
+        assert steps[setup]["with"] == {"python-version": "${{ env.PYTHON_VERSION }}"}
+        assert not any(s.get("uses", "").startswith("actions/cache") for s in steps)
+        for index in (poetry, setup, install):
+            assert "if" not in steps[index] and "continue-on-error" not in steps[index]
         assert "if" not in steps[install], "CACHE_HIT_MUST_NOT_SKIP_LOCK_INSTALL"
 
     @pytest.mark.parametrize("failed_stage", range(1, 5))
     def test_each_install_integrity_stage_blocks_body(self, tmp_path, failed_stage):
-        step = TestR6R5HostedPreconditions._step(yaml.safe_load(DEPLOY_WF.read_text()), "Install dependencies")
-        bindir = tmp_path / "bin"
-        bindir.mkdir()
-        tool = bindir / "poetry"
-        tool.write_text('#!/bin/bash\nn=0; test ! -e "$COUNT" || n=$(cat "$COUNT"); n=$((n+1)); echo "$n" > "$COUNT"; test "$n" -ne "$FAIL_STAGE" || exit 29\n')
-        tool.chmod(0o755)
-        sentinel = tmp_path / "body"
-        env = dict(os.environ, PATH=str(bindir)+os.pathsep+os.environ["PATH"], COUNT=str(tmp_path / "count"), FAIL_STAGE=str(failed_stage))
-        env.update(step["env"])
-        result = subprocess.run([BASH, "-e", "-o", "pipefail", "-c", step["run"] + '\ntouch "'+str(sentinel)+'"\n'], env=env, capture_output=True)
-        assert result.returncode == 29 and not sentinel.exists(), "INSTALL_INTEGRITY_FAILURE_MUST_BLOCK_BODY"
+        _wheel_step(tmp_path, str(failed_stage), 29)
 
 
 class TestRC4StaffObserverControls:
@@ -6811,3 +6782,143 @@ class TestThreeGapOfflineCloseout:
                 empty_receipt = json.loads((pub / 'pytest-stderr-runtime-a.sanitized.txt.receipt.json').read_text())
                 assert empty_receipt['empty_log'] is True
                 assert json.loads((pub / 'junit-runtime-a.sanitized.xml.receipt.json').read_text())['mapping_invariance'] == 'ok'
+
+
+def _wheel_step(tmp_path, failure="", code=0):
+    """Execute the workflow shell and unmodified entry point with offline I/O doubles."""
+    import shlex
+
+    step = TestR6R5HostedPreconditions._step(yaml.safe_load(DEPLOY_WF.read_text()), "Install dependencies")
+    assert step["working-directory"] == "backend"
+    assert step["run"].strip() == "python -I ../tools/ci/install_locked_wheels.py"
+    root = tmp_path / (failure or "success")
+    root.mkdir()
+    shim = root / "python"
+    shim.write_text(f'#!/bin/bash\nexec {shlex.quote(sys.executable)} -I "$RUNNER_TEMP/driver.py" "$@"\n')
+    shim.chmod(0o700)
+    (root / "poetry").write_text("#!/bin/bash\nexit 97\n")
+    (root / "poetry").chmod(0o700)
+    (root / "driver.py").write_text(r"""
+import hashlib, http.client, io, json, os, runpy, subprocess, sys, tomllib
+from pathlib import Path
+from types import SimpleNamespace
+from pip._vendor.packaging.utils import canonicalize_name
+
+assert sys.argv[1] == '-I' and sys.flags.isolated
+root = Path(__file__).parent
+mode = os.environ['CASE']
+packages = tomllib.loads(Path("poetry.lock").read_text())["package"]
+files = {x['file']: x['hash'][7:] for p in packages for x in p['files']}
+calls, installed = [], []
+
+class Index:
+    def __init__(self, host, **kwargs):
+        self.host = host
+
+    def request(self, method, path, headers):
+        assert method == "GET"
+        self.path = path
+        self.accept = headers["Accept"]
+
+    def getresponse(self):
+        name = self.path.strip('/').split('/')[-1]
+        if self.host == "pypi.org":
+            rows = [dict(filename=x["file"], hashes={"sha256": files[x["file"]]},
+                         url="https://files.pythonhosted.org/packages/" + x["file"],
+                         yanked=mode == "yanked")
+                    for p in packages if canonicalize_name(p["name"]) == name for x in p["files"]]
+            body = json.dumps({"files": rows}).encode()
+        else:
+            assert self.host == "files.pythonhosted.org" and name in files
+            body = name.encode()
+        r = io.BytesIO(body)
+        r.status = 302 if mode == "redirect" else 200
+        r.headers = SimpleNamespace(get_content_type=lambda: self.accept)
+        return r
+
+    def close(self):
+        pass
+
+# Only synthetic wheel bodies use the corresponding fixture digest.
+def digest(stream, algorithm):
+    name = Path(stream.name).name
+    assert algorithm == "sha256" and stream.read() == name.encode()
+    return SimpleNamespace(hexdigest=lambda: "wrong" if mode == "digest" else files[name])
+
+def run(args, *, env, **kw):
+    cmd = list(map(str, args))
+    assert env["POETRY_REQUESTS_TIMEOUT"] == "120" and env["POETRY_REQUESTS_MAX_RETRIES"] == "2"
+    assert env["PIP_NO_INDEX"] == "1" and callable(kw["preexec_fn"])
+    prefix = Path(env["POETRY_VIRTUALENVS_PATH"]) / "project"
+    py = str(prefix / "bin/python")
+    out, rc = b"", 0
+    if cmd[0] == str(root / "poetry"):
+        if cmd[1:] == ["--version"]:
+            out = b"Poetry (version 2.2.1)"
+        elif cmd[1:] == ["env", "info", "--executable"]:
+            out = py.encode()
+        else:
+            calls.append(cmd[1:])
+            (root / "calls").write_text(json.dumps(calls))
+            if mode == str(len(calls)):
+                rc = int(os.environ["EXIT_CODE"])
+            if cmd[1] == "install":
+                out = (b"Installing dependencies from lock file\nNo dependencies to install or update\n"
+                       if mode != "repair" else b"Installing extra dependency")
+    elif cmd[:4] == [py, "-I", "-m", "pip"]:
+        assert cmd[4:-3] == ["--isolated", "--disable-pip-version-check", "--no-cache-dir", "install",
+                              "--no-index", "--no-deps", "--only-binary=:all:", "--require-hashes", "--find-links"]
+        assert cmd[-2] == "-r" and len(list(Path(cmd[-3]).glob("*.whl"))) == 116
+        for line in Path(cmd[-1]).read_text().splitlines():
+            pair, h = line.split(" --hash=sha256:")
+            assert h in files.values()
+            installed.append(pair.split("=="))
+        assert len(installed) == 116
+    else:
+        assert cmd[:3] == [py, "-I", "-c"]
+        actual = root if mode == "prefix" else prefix
+        out = json.dumps([str(actual), sys.version, [["pip", "25.0"], *installed]]).encode()
+    return subprocess.CompletedProcess(cmd, rc, out)
+
+http.client.HTTPSConnection = Index
+hashlib.file_digest = digest
+subprocess.run = run
+runpy.run_path(sys.argv[2], run_name="__main__")
+""")
+    channel = root / "github_env"
+    channel.touch()
+    env = dict(os.environ, PATH=str(root) + os.pathsep + os.environ["PATH"], RUNNER_TEMP=str(root),
+               GITHUB_ENV=str(channel), CASE=failure, EXIT_CODE=str(code), **step["env"])
+    shell = [BASH, "-e", "-o", "pipefail", "-c"]
+    proc = subprocess.run(shell + [step["run"] + '\ntouch "$RUNNER_TEMP/body"\n'],
+                          env=env, cwd=REPO_ROOT / "backend", capture_output=True, text=True)
+    assert proc.returncode == code, (proc.stdout[-500:], proc.stderr[-500:])
+    assert (root / "body").exists() == (code == 0), "INSTALL_FAILURE_MUST_BLOCK_BODY"
+    calls = json.loads((root / "calls").read_text())
+    expected = [["check", "--lock"], ["env", "use", sys.executable],
+                ["install", "--no-interaction", "--no-ansi"], ["run", "pip", "check"]]
+    stages = int(failure) if failure.isdigit() else {"": 4, "repair": 3}.get(failure, 2)
+    assert calls == expected[:stages], "INSTALL_INTEGRITY_FAILURE_MUST_BLOCK_BODY"
+    if code:
+        assert channel.read_bytes() == b""
+    return proc.stdout, channel
+
+
+@pytest.mark.parametrize("case,reason", [
+    ("redirect", "HTTP_3XX"), ("digest", "DIGEST"), ("prefix", "ENV_CHANGED"),
+    ("repair", "POETRY_NOT_PROVEN_NOOP"), ("yanked", "INDEX_HASH_OR_YANK"),
+])
+def test_wheel_refusals(tmp_path, case, reason):
+    output, _ = _wheel_step(tmp_path, case, 1)
+    assert json.loads(output.splitlines()[-1])["category"] == reason
+
+
+def test_wheel_environment_handoff(tmp_path):
+    _, channel = _wheel_step(tmp_path)
+    envs = list(channel.parent.glob("*/locked.txt"))
+    assert len(envs) == 1
+    expected = str(envs[0].parent / "envs")
+    key, value = channel.read_text().strip().split("=", 1)
+    assert (key, value) == ("POETRY_VIRTUALENVS_PATH", expected)
+    subprocess.run([BASH, "-ec", 'test "$POETRY_VIRTUALENVS_PATH" = "$1"', "_", expected],
+                   env={key: value}, check=True)

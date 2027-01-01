@@ -8,14 +8,14 @@ For any invalid request body (missing required fields, wrong types, constraint
 violations), the Backend_Skeleton SHALL reject the request with HTTP 422 and a
 structured error response.
 """
+import asyncio
+
 import pytest
 from hypothesis import given, settings, strategies as st
 from httpx import ASGITransport, AsyncClient
 
 
-async def _post_json(path: str, json: dict):
-    from main import app
-
+async def _post_json(path: str, json: dict, *, app):
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://testserver") as client:
         return await client.post(path, json=json)
@@ -25,7 +25,7 @@ class TestRequestValidation:
     """Property tests for request validation."""
 
     @pytest.mark.asyncio
-    async def test_login_rejects_missing_email(self):
+    async def test_login_rejects_missing_email(self, admitted_app):
         """
         Property 7.1: Login request without email is rejected.
 
@@ -34,14 +34,14 @@ class TestRequestValidation:
         # Missing email
         response = await _post_json("/api/v1/auth/login", json={
             "password": "password123"
-        })
+        }, app=admitted_app)
 
         # Should be 422 Validation Error
         assert response.status_code == 422, \
             f"Missing required field should return 422, got {response.status_code}"
 
     @pytest.mark.asyncio
-    async def test_login_rejects_invalid_email(self):
+    async def test_login_rejects_invalid_email(self, admitted_app):
         """
         Property 7.2: Login request with invalid email is rejected.
 
@@ -50,30 +50,37 @@ class TestRequestValidation:
         response = await _post_json("/api/v1/auth/login", json={
             "email": "not-an-email",
             "password": "password123"
-        })
+        }, app=admitted_app)
 
         assert response.status_code == 422, \
             f"Invalid email should return 422, got {response.status_code}"
 
-    @given(
-        password=st.text(max_size=7)  # Less than min_length=8
-    )
-    @settings(max_examples=50, deadline=None)
     @pytest.mark.asyncio
-    async def test_login_rejects_short_password(self, password: str):
+    async def test_login_rejects_short_password(self, admitted_app):
         """
         Property 7.3: Login request with password < 8 chars is rejected.
 
         For any password shorter than 8 characters, validation should fail.
         """
-        response = await _post_json("/api/v1/auth/login", json={
-            "email": "test@example.com",
-            "password": password
-        })
+        # Hypothesis owns the examples, pytest owns one live application loop.
+        loop = asyncio.get_running_loop()
 
-        # Should be 422 for validation error
-        assert response.status_code == 422, \
-            f"Password < 8 chars should return 422, got {response.status_code}"
+        @given(
+            password=st.text(max_size=7)  # Less than min_length=8
+        )
+        @settings(max_examples=50, deadline=None)
+        def check_password(password: str):
+            request = _post_json("/api/v1/auth/login", json={
+                "email": "test@example.com",
+                "password": password
+            }, app=admitted_app)
+            response = asyncio.run_coroutine_threadsafe(request, loop).result()
+
+            # Should be 422 for validation error
+            assert response.status_code == 422, \
+                f"Password < 8 chars should return 422, got {response.status_code}"
+
+        await asyncio.to_thread(check_password)
 
     @pytest.mark.xfail(reason="RBAC middleware returns 403 before validation on protected endpoints")
     def test_user_create_rejects_missing_email(self):

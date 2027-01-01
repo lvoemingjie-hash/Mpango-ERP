@@ -12,20 +12,19 @@ from unittest.mock import MagicMock
 import pytest
 from fastapi import Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.testclient import TestClient
+from httpx import ASGITransport, AsyncClient
 
 from core.error_codes import validation_exception_handler
 from core.security import TokenPayload
 
 
-def test_pay_route_invalid_decimal_validation_error_returns_json_4xx_not_500(monkeypatch):
+async def test_pay_route_invalid_decimal_validation_error_returns_json_4xx_not_500(monkeypatch, admitted_app):
     """Canonical pay route must serialize Decimal validation details safely."""
     from api.dependencies import get_tenant_db_session
     from api.middleware import rbac as rbac_module
-    from main import app
 
+    app = admitted_app
     token = TokenPayload(user_id="dc1e-user", roles=["super_admin"])
-    original_get_auth_context = rbac_module.get_auth_context
 
     def _fake_auth_context(_request):
         return SimpleNamespace(token=token)
@@ -33,17 +32,17 @@ def test_pay_route_invalid_decimal_validation_error_returns_json_4xx_not_500(mon
     def _fake_tenant_db_session():
         return MagicMock()
 
-    rbac_module.get_auth_context = _fake_auth_context
-    app.dependency_overrides[get_tenant_db_session] = _fake_tenant_db_session
-    try:
-        client = TestClient(app, raise_server_exceptions=False)
-        response = client.post(
-            f"/api/v1/orders/{uuid.uuid4()}/pay?request=test",
-            json={"amount": -1, "method": "cash"},
-        )
-    finally:
-        rbac_module.get_auth_context = original_get_auth_context
-        app.dependency_overrides.pop(get_tenant_db_session, None)
+    with monkeypatch.context() as scope:
+        scope.setattr(rbac_module, "get_auth_context", _fake_auth_context)
+        scope.setitem(app.dependency_overrides, get_tenant_db_session, _fake_tenant_db_session)
+        async with AsyncClient(
+            transport=ASGITransport(app=app, raise_app_exceptions=False),
+            base_url="http://testserver",
+        ) as client:
+            response = await client.post(
+                f"/api/v1/orders/{uuid.uuid4()}/pay?request=test",
+                json={"amount": -1, "method": "cash"},
+            )
 
     assert 400 <= response.status_code < 500, response.text
     body = response.json()

@@ -112,17 +112,15 @@ def test_pay_order_request_accepts_canonical_payment_methods():
         assert req.method == method
 
 
-def test_http_pay_order_rejects_banana_method_without_financial_side_effects():
+async def test_http_pay_order_rejects_banana_method_without_financial_side_effects(admitted_app):
     from api.dependencies import get_tenant_db_session
     from api.middleware import rbac as rbac_module
-    from main import app
-    from fastapi.testclient import TestClient
+    from httpx import ASGITransport, AsyncClient
 
+    app = admitted_app
     token = _HttpFakeToken()
     test_db = MagicMock()
     test_db.info = {"tenant_id": token.tenant_id, "tenant_schema": token.tenant_schema}
-
-    original_get_auth_context = rbac_module.get_auth_context
 
     def _fake_auth_context(_request):
         return SimpleNamespace(token=token)
@@ -130,21 +128,21 @@ def test_http_pay_order_rejects_banana_method_without_financial_side_effects():
     def _fake_tenant_db_session():
         return test_db
 
-    rbac_module.get_auth_context = _fake_auth_context
-    app.dependency_overrides[get_tenant_db_session] = _fake_tenant_db_session
-    try:
-        client = TestClient(app, raise_server_exceptions=False)
-        with patch("api.v1.orders.get_order_by_id", new_callable=AsyncMock) as get_order, \
-             patch("repositories.payment_repository.PaymentRepository") as PaymentRepository, \
-             patch("services.payment_service.PaymentService._apply_outstanding_balance_delta", new_callable=AsyncMock) as apply_delta, \
-             patch("services.order_service.OrderService") as OrderService:
-            response = client.post(
-                f"/api/v1/orders/{uuid.uuid4()}/pay?request=test",
-                json={"amount": "5000.00", "method": "banana"},
-            )
-    finally:
-        rbac_module.get_auth_context = original_get_auth_context
-        app.dependency_overrides.pop(get_tenant_db_session, None)
+    with pytest.MonkeyPatch.context() as scope:
+        scope.setattr(rbac_module, "get_auth_context", _fake_auth_context)
+        scope.setitem(app.dependency_overrides, get_tenant_db_session, _fake_tenant_db_session)
+        async with AsyncClient(
+            transport=ASGITransport(app=app, raise_app_exceptions=False),
+            base_url="http://testserver",
+        ) as client:
+            with patch("api.v1.orders.get_order_by_id", new_callable=AsyncMock) as get_order, \
+                 patch("repositories.payment_repository.PaymentRepository") as PaymentRepository, \
+                 patch("services.payment_service.PaymentService._apply_outstanding_balance_delta", new_callable=AsyncMock) as apply_delta, \
+                 patch("services.order_service.OrderService") as OrderService:
+                response = await client.post(
+                    f"/api/v1/orders/{uuid.uuid4()}/pay?request=test",
+                    json={"amount": "5000.00", "method": "banana"},
+                )
 
     assert 400 <= response.status_code < 500, response.text
     assert "traceback" not in response.text.lower()

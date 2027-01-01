@@ -224,8 +224,8 @@ def _forged_refresh(valid_refresh_token: str) -> str:
 
 
 @pytest.fixture
-async def http_client():
-    from main import app
+async def http_client(admitted_app):
+    app = admitted_app
 
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app, raise_app_exceptions=False),

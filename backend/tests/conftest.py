@@ -890,3 +890,91 @@ async def async_session() -> AsyncGenerator[AsyncSession, None]:
             event.remove(sync_session, "after_begin", _after_begin)
             await session.close()
             await async_engine.dispose()
+
+
+@pytest.fixture
+def admission_test_tenant():
+    """Opt into the provisioned test tenant, including already cached settings."""
+    from sqlalchemy.engine import make_url
+
+    import main
+    from core.config import get_settings
+    from database.reporting_session import reporting_engine
+
+    env = os.environ
+    schema = TEST_TENANT_SCHEMA
+    settings = get_settings()
+    field = "DEFAULT_TENANT_SCHEMA"
+    default = type(settings).model_fields[field].default
+    if (
+        schema != "t_test"
+        or env.get("TEST_TENANT_SCHEMA") != schema
+        or env.get("CI_TEST_TENANT_SCHEMA", schema) != schema
+        or env.get(field, schema) != schema
+        or settings is not main.settings
+        or settings.DEFAULT_TENANT_SCHEMA != (
+            schema if field in settings.model_fields_set else default
+        )
+    ):
+        pytest.fail("Admission test tenant configuration conflict")
+
+    for role, name, engine in (
+        ("mpango_app", "DATABASE_URL", async_engine),
+        ("reporting_user", "REPORTING_DATABASE_URL", reporting_engine),
+    ):
+        supplied = env.get("TEST_" + name)
+        url = engine.url
+        if not (
+            supplied and supplied == env.get(name)
+            and make_url(supplied).set(drivername="postgresql+asyncpg") == url
+            and url.username == role
+            and url.database == env.get("CI_TEST_DB") == "test_ci_mpango"
+            and url.host == env.get("CI_PG_HOST") == "127.0.0.1"
+            and str(url.port) == env.get("CI_PG_PORT")
+            and url.password
+        ):
+            pytest.fail("Admission test database binding mismatch")
+
+    cache = urlparse(settings.REDIS_URL)
+    if not (
+        settings.DATABASE_URL == env["DATABASE_URL"]
+        and settings.REDIS_URL == env.get("REDIS_URL") == env.get("CI_REDIS_URL")
+        and cache.hostname == "127.0.0.1"
+        and str(cache.port) == env.get("CI_REDIS_PORT")
+        and cache.password
+    ):
+        pytest.fail("Admission test runtime binding mismatch")
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv(field, schema)
+        # Restore the cached value without changing Pydantic's explicit field set.
+        patch.setitem(vars(settings), field, schema)
+        yield
+
+
+@pytest_asyncio.fixture
+async def admitted_app(admission_test_tenant):
+    """One real startup and shutdown per opted-in HTTP test on its pytest loop."""
+    import httpx
+
+    import main
+    from core.governance.registry import get_resolver, register_resolver
+
+    app = main.app
+    previous = main._job_queue, main._shutdown_event, main._shutdown_task, main._shutdown_loop
+    resolver = get_resolver()
+    assert getattr(app.state, "admitting", None) is None
+    assert main._job_queue is None or main._job_queue.state.value == "CLOSED"
+    try:
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="http://testserver"
+            ) as client:
+                assert (await client.get("/readyz")).status_code == 200
+            yield app
+    finally:
+        register_resolver(resolver)
+        if main._job_queue is not previous[0]:
+            assert main._job_queue.state.value == "CLOSED"
+            assert not await main._job_queue.admission_ready()
+        main._job_queue, main._shutdown_event, main._shutdown_task, main._shutdown_loop = previous

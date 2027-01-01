@@ -54,7 +54,7 @@ async def test_readiness_aliases(path):
 
 
 @pytest.mark.asyncio
-async def test_owner_required(monkeypatch):
+async def test_owner_required(monkeypatch, admission_test_tenant):
     queue = LocalJobQueue(1)
     assert not await queue.admission_ready()
     await queue.start()

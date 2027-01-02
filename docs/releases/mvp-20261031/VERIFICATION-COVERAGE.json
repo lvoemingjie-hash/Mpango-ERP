@@ -1,14 +1,14 @@
 {
-  "record": "CURRENT_590E63F2_049_LOCAL_CI_REBIND_V1",
-  "authorization": "CTO-AUTH-MVP-590E63F2-049-CI-REBIND-CODEXL-R1-20261230",
+  "record": "CURRENT_63115AB3_049_ADMISSION_SOURCE_REBIND_V1",
+  "authorization": "CTO-AUTH-MVP-63115AB3-049-ADMISSION-SOURCE-REBIND-CODEXL-R1-20270101",
   "ruling": {
     "path": "AI_REPORT_INBOX/rc1-finite-closure-cto-20261015/CTO-REVIEW.zh-CN.md",
     "sha256": "37fa77e5ff1889c884f58ab929fe9ed06a7489446c933e9ddb81832a4c31a20c",
     "route": "APPROVED_FINITE_HYBRID_ROUTE__IMPLEMENTATION_AND_LOCAL_VALIDATION_ONLY"
   },
   "selection_binding": {
-    "authority": "CTO-AUTH-MVP-590E63F2-049-CI-REBIND-CODEXL-R1-20261230",
-    "source_ref": "590e63f2b6e7e94c300269e731919c2c1862f824",
+    "authority": "CTO-AUTH-MVP-63115AB3-049-ADMISSION-SOURCE-REBIND-CODEXL-R1-20270101",
+    "source_ref": "63115ab3a4db48fa06163315dbd2a4889fbd126f",
     "discovered_files": 320,
     "ordinary_files": 292,
     "dedicated_files": 21,
@@ -645,14 +645,14 @@
     }
   ],
   "explicit_non_claims": [
-    "Local comparison advances from 974ab736 to 590e63f2 for the reviewed 47 changes and 53 additions.",
-    "The 5173 nodes in 292 ordinary files are collected identities only. The 21 dedicated files are partitioned separately.",
+    "Independent local V3 at 63115ab3 covers only the 63 admission tests. This rebind awaits independent review.",
+    "The 5173 expected nodes in 292 files retain their collection evidence at 590e63f2.",
     "Historical native results, browser evidence and the 166-node record retain their original scope.",
     "Current dependency and RCJ coverage gaps remain. No business pass, Hosted execution or release is claimed."
   ],
-  "intake_version": 30,
-  "intake_status": "LOCAL_SOURCE_COMPARISON_AND_049_ORDINARY_SELECTION_ONLY",
-  "product_anchor": "590e63f2b6e7e94c300269e731919c2c1862f824",
+  "intake_version": 31,
+  "intake_status": "LOCAL_SOURCE_COMPARISON_ONLY__NO_RECOLLECTION",
+  "product_anchor": "63115ab3a4db48fa06163315dbd2a4889fbd126f",
   "intake_sources": [
     {
       "relative_record": "mvp-rc2-post-images-cto-review-20261017/CTO-REVIEW.zh-CN.md",
@@ -696,17 +696,17 @@
     }
   ],
   "current_source_intake": {
-    "source_ref": "590e63f2b6e7e94c300269e731919c2c1862f824",
-    "backend_tree": "b97b81928a549930f6f62c3990ed243ae6aeea69",
+    "source_ref": "63115ab3a4db48fa06163315dbd2a4889fbd126f",
+    "backend_tree": "3b8f5bc6556d28b73d8cacd2fe913b91f19e949a",
     "frontend_tree": "32b9626a3cbfa1175fdf7741aaba31d5d255cde1",
     "historical_collection_ref": "2add5eec0f21e1bc6e505e77e9385e33a105f347",
-    "current_native_collect": "049_FIVE_LEG_LOCAL_COLLECTION__5173_NODES__NO_BODY_EXECUTION",
+    "current_native_collect": "NOT_RECOLLECTED",
     "current_hosted_ci": "NOT_RUN",
     "claim": "WHOLE_BACKEND_FRONTEND_SOURCE_COMPARISON_ONLY",
-    "authorization": "CTO-AUTH-MVP-590E63F2-049-CI-REBIND-CODEXL-R1-20261230",
-    "source_contract_commit": "590e63f2b6e7e94c300269e731919c2c1862f824",
-    "source_tree": "a16f4f5e845f9f6168e7f9585a723fc8e5bd9de2",
-    "source_parent": "4d6dcc50c16e01930bad1de4265cff41e16df62f",
+    "authorization": "CTO-AUTH-MVP-63115AB3-049-ADMISSION-SOURCE-REBIND-CODEXL-R1-20270101",
+    "source_contract_commit": "63115ab3a4db48fa06163315dbd2a4889fbd126f",
+    "source_tree": "32a6a1d82ea970890eacd010aeb83467b45c7198",
+    "source_parent": "1c75bc1090c56203b1e11d28389eb48121d9a52c",
     "independent_v3_this_intake": "NOT_RUN"
   },
   "current_attachment_deltas": [
@@ -3078,10 +3078,10 @@
     "merge_deploy_owner_trial_upgrade": "NOT_AUTHORIZED"
   },
   "fixed_source_alignment": {
-    "authority": "CTO-AUTH-MVP-590E63F2-049-CI-REBIND-CODEXL-R1-20261230",
-    "previous_comparison_source": "974ab736824be0444549c7e18ced1049cb53b233",
-    "whole_backend_frontend_comparison_source": "590e63f2b6e7e94c300269e731919c2c1862f824",
-    "live_comparison_authority": "CTO-AUTH-MVP-590E63F2-049-CI-REBIND-CODEXL-R1-20261230",
+    "authority": "CTO-AUTH-MVP-63115AB3-049-ADMISSION-SOURCE-REBIND-CODEXL-R1-20270101",
+    "previous_comparison_source": "590e63f2b6e7e94c300269e731919c2c1862f824",
+    "whole_backend_frontend_comparison_source": "63115ab3a4db48fa06163315dbd2a4889fbd126f",
+    "live_comparison_authority": "CTO-AUTH-MVP-63115AB3-049-ADMISSION-SOURCE-REBIND-CODEXL-R1-20270101",
     "historical_bindings_rebound": false,
     "overall_source_ok": false,
     "OLD_24_HOSTED_FAILURES": "OPEN__NOT_EXECUTED_THIS_TASK",
@@ -3273,11 +3273,11 @@
     }
   },
   "fixed_live_source": {
-    "source_ref": "590e63f2b6e7e94c300269e731919c2c1862f824",
-    "backend_tree": "b97b81928a549930f6f62c3990ed243ae6aeea69",
+    "source_ref": "63115ab3a4db48fa06163315dbd2a4889fbd126f",
+    "backend_tree": "3b8f5bc6556d28b73d8cacd2fe913b91f19e949a",
     "frontend_tree": "32b9626a3cbfa1175fdf7741aaba31d5d255cde1",
     "historical_collection_ref": "2add5eec0f21e1bc6e505e77e9385e33a105f347",
-    "current_native_collect": "049_FIVE_LEG_LOCAL_COLLECTION__5173_NODES__NO_BODY_EXECUTION",
+    "current_native_collect": "NOT_RECOLLECTED",
     "current_hosted_ci": "NOT_RUN",
     "claim": "WHOLE_BACKEND_FRONTEND_SOURCE_COMPARISON_ONLY"
   },
@@ -6575,9 +6575,9 @@
     }
   },
   "current_ci_alignment": {
-    "authority": "CTO-AUTH-MVP-590E63F2-049-CI-REBIND-CODEXL-R1-20261230",
-    "fixed_source": "590e63f2b6e7e94c300269e731919c2c1862f824",
-    "previous_live_source": "974ab736824be0444549c7e18ced1049cb53b233",
+    "authority": "CTO-AUTH-MVP-63115AB3-049-ADMISSION-SOURCE-REBIND-CODEXL-R1-20270101",
+    "fixed_source": "63115ab3a4db48fa06163315dbd2a4889fbd126f",
+    "previous_live_source": "590e63f2b6e7e94c300269e731919c2c1862f824",
     "selection_counts": {
       "tracked": 320,
       "selected": 313,
@@ -6594,7 +6594,7 @@
       "invariants-jwt": 28,
       "task-managed-pg": 6
     },
-    "source_ref": "590e63f2b6e7e94c300269e731919c2c1862f824",
+    "source_ref": "63115ab3a4db48fa06163315dbd2a4889fbd126f",
     "node_counts": {
       "runtime-a": 2061,
       "runtime-b": 1695,
@@ -6616,7 +6616,7 @@
       "invariants-jwt": "e0ac765967814c8485537c29d48bcaa3ff121f4808a34367cc1ff11f74cc705e",
       "task-managed-pg": "3f7244255446496481a7ddea70b02be394ee52ccf2372dc15a1e992440a14c3c"
     },
-    "claim": "LOCAL_COLLECTION_AND_INDEPENDENT_SELECTION_CHECK_ONLY__NO_BODY_EXECUTION",
+    "claim": "EXPECTED_SELECTION_ONLY__NO_RECOLLECTION_OR_BODY_EXECUTION",
     "current_hosted_ci": "NOT_RUN",
     "backend_body": "NOT_RUN",
     "historical_results_rebound": false,
@@ -58232,6 +58232,134 @@
     ]
   },
   "previous_974ab736_coverage_blob": "32b05a25d271e9a301e27d4e95b988fee59e6752",
+  "previous_590e63f2_source_rebind_alignment": {
+    "record": "CURRENT_590E63F2_049_LOCAL_CI_REBIND_V1",
+    "authorization": "CTO-AUTH-MVP-590E63F2-049-CI-REBIND-CODEXL-R1-20261230",
+    "intake_version": 30,
+    "product_anchor": "590e63f2b6e7e94c300269e731919c2c1862f824",
+    "intake_status": "LOCAL_SOURCE_COMPARISON_AND_049_ORDINARY_SELECTION_ONLY",
+    "fixed_source_alignment": {
+      "authority": "CTO-AUTH-MVP-590E63F2-049-CI-REBIND-CODEXL-R1-20261230",
+      "previous_comparison_source": "974ab736824be0444549c7e18ced1049cb53b233",
+      "whole_backend_frontend_comparison_source": "590e63f2b6e7e94c300269e731919c2c1862f824",
+      "live_comparison_authority": "CTO-AUTH-MVP-590E63F2-049-CI-REBIND-CODEXL-R1-20261230",
+      "historical_bindings_rebound": false,
+      "overall_source_ok": false,
+      "OLD_24_HOSTED_FAILURES": "OPEN__NOT_EXECUTED_THIS_TASK",
+      "R7_R5_FINAL_SCAN_AND_THREE_RESOURCE_ACTION_GAPS": "RETAINED",
+      "CI_SECRET_GATE": "UNADJUDICATED",
+      "hosted_ci": "NOT_RUN",
+      "merge_deploy_owner_trial_upgrade": "NOT_AUTHORIZED"
+    },
+    "fixed_live_source": {
+      "source_ref": "590e63f2b6e7e94c300269e731919c2c1862f824",
+      "backend_tree": "b97b81928a549930f6f62c3990ed243ae6aeea69",
+      "frontend_tree": "32b9626a3cbfa1175fdf7741aaba31d5d255cde1",
+      "historical_collection_ref": "2add5eec0f21e1bc6e505e77e9385e33a105f347",
+      "current_native_collect": "049_FIVE_LEG_LOCAL_COLLECTION__5173_NODES__NO_BODY_EXECUTION",
+      "current_hosted_ci": "NOT_RUN",
+      "claim": "WHOLE_BACKEND_FRONTEND_SOURCE_COMPARISON_ONLY"
+    },
+    "current_source_intake": {
+      "source_ref": "590e63f2b6e7e94c300269e731919c2c1862f824",
+      "backend_tree": "b97b81928a549930f6f62c3990ed243ae6aeea69",
+      "frontend_tree": "32b9626a3cbfa1175fdf7741aaba31d5d255cde1",
+      "historical_collection_ref": "2add5eec0f21e1bc6e505e77e9385e33a105f347",
+      "current_native_collect": "049_FIVE_LEG_LOCAL_COLLECTION__5173_NODES__NO_BODY_EXECUTION",
+      "current_hosted_ci": "NOT_RUN",
+      "claim": "WHOLE_BACKEND_FRONTEND_SOURCE_COMPARISON_ONLY",
+      "authorization": "CTO-AUTH-MVP-590E63F2-049-CI-REBIND-CODEXL-R1-20261230",
+      "source_contract_commit": "590e63f2b6e7e94c300269e731919c2c1862f824",
+      "source_tree": "a16f4f5e845f9f6168e7f9585a723fc8e5bd9de2",
+      "source_parent": "4d6dcc50c16e01930bad1de4265cff41e16df62f",
+      "independent_v3_this_intake": "NOT_RUN"
+    },
+    "selection_binding": {
+      "authority": "CTO-AUTH-MVP-590E63F2-049-CI-REBIND-CODEXL-R1-20261230",
+      "source_ref": "590e63f2b6e7e94c300269e731919c2c1862f824",
+      "discovered_files": 320,
+      "ordinary_files": 292,
+      "dedicated_files": 21,
+      "ignores": 6,
+      "non_executing": 1,
+      "union": 313,
+      "intersection": 0,
+      "unknown": 0,
+      "migration_note": "test_queue_planned_reboot.py moved from runtime-b to topology (21 nodes) at ddd5f1b2"
+    },
+    "current_ci_alignment": {
+      "authority": "CTO-AUTH-MVP-590E63F2-049-CI-REBIND-CODEXL-R1-20261230",
+      "fixed_source": "590e63f2b6e7e94c300269e731919c2c1862f824",
+      "previous_live_source": "974ab736824be0444549c7e18ced1049cb53b233",
+      "selection_counts": {
+        "tracked": 320,
+        "selected": 313,
+        "ordinary": 292,
+        "dedicated": 21,
+        "ignored": 6,
+        "non_executing": 1,
+        "unknown": 0
+      },
+      "file_counts": {
+        "runtime-a": 121,
+        "runtime-b": 97,
+        "topology": 40,
+        "invariants-jwt": 28,
+        "task-managed-pg": 6
+      },
+      "source_ref": "590e63f2b6e7e94c300269e731919c2c1862f824",
+      "node_counts": {
+        "runtime-a": 2061,
+        "runtime-b": 1695,
+        "topology": 819,
+        "invariants-jwt": 492,
+        "task-managed-pg": 106
+      },
+      "canonical_sha256": {
+        "runtime-a": "74e409e36cc837b9151d26283a3817ff9f2490f7d9e0b398665815e24ac0a415",
+        "runtime-b": "e43980e93b90c29aef263b30e874b663e1821074c818250bafddc51f7007d3d4",
+        "topology": "552863f3ff7bf4a7df8b9a5a93c68db71bd2ef046da3c20b8f97d6acdbe87ad1",
+        "invariants-jwt": "92f3ccd668067ae66b90f1d688d1e902c885686a96d1e16e91141190026693d7",
+        "task-managed-pg": "b43e814ee6b719238a4c8b1f1da8042d65054148e7243604c658ca60f6dae4b9"
+      },
+      "ordered_nodeid_sha256": {
+        "runtime-a": "8178b520e14c8bea175536e953bde6bf0372b3c00167d39b421b26c68642806a",
+        "runtime-b": "bd0229b74921c9f90941ddc42dbb4d729d988efdfdcfac28e61d583706093962",
+        "topology": "9cba74eb8dcf5f1d355d06d5265e3511a9c63fb441c832070fbfa6d5fadcdcc2",
+        "invariants-jwt": "e0ac765967814c8485537c29d48bcaa3ff121f4808a34367cc1ff11f74cc705e",
+        "task-managed-pg": "3f7244255446496481a7ddea70b02be394ee52ccf2372dc15a1e992440a14c3c"
+      },
+      "claim": "LOCAL_COLLECTION_AND_INDEPENDENT_SELECTION_CHECK_ONLY__NO_BODY_EXECUTION",
+      "current_hosted_ci": "NOT_RUN",
+      "backend_body": "NOT_RUN",
+      "historical_results_rebound": false,
+      "release_ready": false,
+      "non_executing_test_files": {
+        "tests/test_s3_db_performance.py": {
+          "mode": "100644",
+          "blob": "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391",
+          "bytes": 0,
+          "reason": "Historical empty shell since addition; performance coverage remains unproved",
+          "introduced_commit": "8024432aa083aa800ab888711a77cf366a8df213"
+        }
+      },
+      "native_collection_source_ref": "590e63f2b6e7e94c300269e731919c2c1862f824",
+      "independent_selection_check": {
+        "runtime-a": "R4_1798550502943_RECHECKED_IN_R5",
+        "runtime-b": "R4_1798550502943_RECHECKED_IN_R5",
+        "topology": "R6_1798550502946",
+        "invariants-jwt": "R6_1798550502946",
+        "task-managed-pg": "R6_1798550502946"
+      }
+    },
+    "explicit_non_claims": [
+      "Local comparison advances from 974ab736 to 590e63f2 for the reviewed 47 changes and 53 additions.",
+      "The 5173 nodes in 292 ordinary files are collected identities only. The 21 dedicated files are partitioned separately.",
+      "Historical native results, browser evidence and the 166-node record retain their original scope.",
+      "Current dependency and RCJ coverage gaps remain. No business pass, Hosted execution or release is claimed."
+    ]
+  },
+  "previous_590e63f2_coverage_blob": "f51c9f7334558e7735e3431be398395c15c663a0",
   "recovered_native_node_maps": {
     "record": "CTO_RECOVERED_ACCEPTED_NODE_MAPS",
     "candidate": "88c7d8157ac5c46795d411ea6799112e017c9532",

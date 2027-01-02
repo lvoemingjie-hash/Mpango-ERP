@@ -894,7 +894,8 @@ REUSE_F0F6_APPROVED_REF = "f0f6ae4a639e6cb5037348c74592ba021b942b4b"
 REUSE_AF20074A_APPROVED_REF = "af20074acecb4a875e9f2fcf171d5b70bf5bccf8"
 REUSE_9094F468_APPROVED_REF = "9094f468b0467d0ff56d2c7e2d4be2a81f789e95"
 REUSE_974AB736_APPROVED_REF = "974ab736824be0444549c7e18ced1049cb53b233"
-REUSE_LIVE_APPROVED_REF = "590e63f2b6e7e94c300269e731919c2c1862f824"
+REUSE_590E63F2_APPROVED_REF = "590e63f2b6e7e94c300269e731919c2c1862f824"
+REUSE_LIVE_APPROVED_REF = "63115ab3a4db48fa06163315dbd2a4889fbd126f"
 REUSE_5033_APPROVED_REF = "5033e2cd039af3b989418ae0a57133a6355ca42c"
 REUSE_PREVIOUS_APPROVED_REF = "3a26b6d6baa2b73ecc044c3ffd30f4bb9f670a37"
 # CTO-AUTH-MVP-B789AD06-048-REBIND-CORRECTION-R4-20261213: archived intake
@@ -3746,7 +3747,7 @@ def _reuse_expected_metadata(repo):
     # runtime-a alignment digests. Keep that snapshot without nesting the archive.
     expected["previous_974ab736_coverage_blob"] = "32b05a25d271e9a301e27d4e95b988fee59e6752"
     authority = "CTO-AUTH-MVP-590E63F2-049-CI-REBIND-CODEXL-R1-20261230"
-    fixed = REUSE_LIVE_APPROVED_REF
+    fixed = REUSE_590E63F2_APPROVED_REF
     expected.update(record="CURRENT_590E63F2_049_LOCAL_CI_REBIND_V1", authorization=authority,
                     intake_version=30, product_anchor=fixed,
                     intake_status="LOCAL_SOURCE_COMPARISON_AND_049_ORDINARY_SELECTION_ONLY")
@@ -3789,6 +3790,45 @@ def _reuse_expected_metadata(repo):
         "The 5173 nodes in 292 ordinary files are collected identities only. The 21 dedicated files are partitioned separately.",
         "Historical native results, browser evidence and the 166-node record retain their original scope.",
         "Current dependency and RCJ coverage gaps remain. No business pass, Hosted execution or release is claimed.",
+    ]
+
+    # v31 advances the object gate only. Keep the v30 collection and its
+    # independent checks bound to the revision where the nodes were collected.
+    expected["previous_590e63f2_source_rebind_alignment"] = {
+        key: expected[key] for key in (
+            "record", "authorization", "intake_version", "product_anchor", "intake_status",
+            "fixed_source_alignment", "fixed_live_source", "current_source_intake",
+            "selection_binding", "current_ci_alignment", "explicit_non_claims",
+        )
+    }
+    expected["previous_590e63f2_coverage_blob"] = "f51c9f7334558e7735e3431be398395c15c663a0"
+    authority = "CTO-AUTH-MVP-63115AB3-049-ADMISSION-SOURCE-REBIND-CODEXL-R1-20270101"
+    fixed = REUSE_LIVE_APPROVED_REF
+    expected.update(record="CURRENT_63115AB3_049_ADMISSION_SOURCE_REBIND_V1",
+                    authorization=authority, intake_version=31, product_anchor=fixed,
+                    intake_status="LOCAL_SOURCE_COMPARISON_ONLY__NO_RECOLLECTION")
+    expected["fixed_source_alignment"] = dict(
+        expected["fixed_source_alignment"], authority=authority,
+        previous_comparison_source=REUSE_590E63F2_APPROVED_REF,
+        whole_backend_frontend_comparison_source=fixed, live_comparison_authority=authority)
+    expected["fixed_live_source"] = dict(
+        expected["fixed_live_source"], source_ref=fixed,
+        backend_tree=live_oid(":backend"), frontend_tree=live_oid(":frontend"),
+        current_native_collect="NOT_RECOLLECTED")
+    expected["current_source_intake"] = dict(
+        expected["fixed_live_source"], authorization=authority, source_contract_commit=fixed,
+        source_tree=live_oid("^{tree}"), source_parent=live_oid("^"),
+        independent_v3_this_intake="NOT_RUN")
+    expected["selection_binding"] = dict(
+        expected["selection_binding"], authority=authority, source_ref=fixed)
+    expected["current_ci_alignment"] = dict(
+        expected["current_ci_alignment"], authority=authority, source_ref=fixed,
+        fixed_source=fixed, previous_live_source=REUSE_590E63F2_APPROVED_REF,
+        claim="EXPECTED_SELECTION_ONLY__NO_RECOLLECTION_OR_BODY_EXECUTION")
+    expected["explicit_non_claims"] = [
+        "Independent local V3 at 63115ab3 covers only the 63 admission tests. This rebind awaits independent review.",
+        "The 5173 expected nodes in 292 files retain their collection evidence at 590e63f2.",
+        *expected["explicit_non_claims"][2:],
     ]
     return expected
 

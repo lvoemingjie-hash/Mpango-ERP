@@ -1,74 +1,38 @@
-# =============================================================================
-# Track E2: Staging Deployment Pipeline
-#
-# Triggers on push to main. Runs backend tests as gatekeeper.
-# Tests always run; image publication requires explicit manual opt-in.
-# =============================================================================
-name: Deploy Staging
-
+name: 'DIAG ONLY - 049 timing (not formal five-leg CI)'
+run-name: 'DIAG ONLY - 049 A and J timing (not formal five-leg CI)'
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
-    inputs:
-      publish:
-        description: Explicitly opt in to image publication and staging handoff
-        type: boolean
-        required: false
-        default: false
-
 permissions:
   contents: read
 
 env:
   PYTHON_VERSION: "3.12"
-  NODE_VERSION: "20"
-  REGISTRY: ghcr.io
-  IMAGE_NAME: ${{ github.repository }}/backend
 
 jobs:
-  # ---------------------------------------------------------------------------
-  # Gate: Backend Tests (must pass before any deployment)
-  # ---------------------------------------------------------------------------
   test:
     name: Backend Tests (${{ matrix.shard }})
     runs-on: ubuntu-latest
     timeout-minutes: ${{ matrix.job-timeout-minutes }}
     strategy:
-      # Five instance-independent tasks (R6): each leg is an isolated runner
+      # Two diagnostic legs: each leg is an isolated runner
       # with its own PG16/Redis7/credentials/database. fail-fast stays false
       # so independent legs keep their evidence when one leg fails; a failed
       # leg still fails the workflow — nothing below swallows a failure.
       fail-fast: false
       max-parallel: 2
       matrix:
-        # Hard budget cap: 50+25+35+30+20 = 160 runner-minutes total.
+        # DIAG ONLY: 60 + 50 = 110 runner-minutes maximum. Never run alongside formal CI.
         include:
           - shard: runtime-a
-            job-timeout-minutes: 50
-            pytest-timeout: 40m
+            job-timeout-minutes: 60
+            pytest-timeout: 50m
             expected-files: "121"
             expected-nodes: "2061"
-          - shard: runtime-b
-            job-timeout-minutes: 25
-            pytest-timeout: 18m
-            expected-files: "97"
-            expected-nodes: "1695"
-          - shard: topology
-            job-timeout-minutes: 35
-            pytest-timeout: 25m
-            expected-files: "40"
-            expected-nodes: "819"
           - shard: invariants-jwt
-            job-timeout-minutes: 30
-            pytest-timeout: 25m
+            job-timeout-minutes: 50
+            pytest-timeout: 40m
             expected-files: "28"
             expected-nodes: "492"
-          - shard: task-managed-pg
-            job-timeout-minutes: 20
-            pytest-timeout: 13m
-            expected-files: "6"
-            expected-nodes: "106"
     env:
       CI_OWNER_LABEL: zcode-mvp-invariants-ci-deploy-staging-r6
       # R6R1 (F-01) intended ONE credential-store path visible to the supply
@@ -88,9 +52,20 @@ jobs:
           # 37735586099 triage). Full history is supplied HERE, in the test
           # job only; the build/deploy job checkouts are untouched.
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Verify frozen git baseline is resolvable (read-only, fail-closed)
         run: |
+          set -euo pipefail
+          base="2f99bd27768381e03489007bdce7d436bd2f60f8"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git show -s --format=%P HEAD)" = "$base"
+          test "$(git rev-parse "$base^{tree}")" = "ea7b4acbd7c1bccbe3584a031055ebed6c93388b"
+          test "$(git rev-parse --is-shallow-repository)" = false
+          test "$(git status --porcelain)" = ""
+          test "$(git rev-parse HEAD:.secrets.baseline)" = "e7a2b189bc1bd18565191ade8506a84a69c2a1d1"
+          git diff --no-renames --name-only -z "$base" HEAD | python3 -I -c 'import sys; sys.exit(sys.stdin.buffer.read()!=b".github/workflows/deploy-staging.yml\0.secrets.baseline\0")'
+          test "$(git ls-tree HEAD .github/workflows/deploy-staging.yml .secrets.baseline | cut -d' ' -f1)" = "$(printf '100644\n100644\n')"
           # E-01 (R6R5): prove the frozen BASE_REF resolves BEFORE any test
           # body runs. Read-only cat-file; named refusal, no skip/ignore
           # fallback, no change to BASE_REF / FORBIDDEN_EDIT_PATHS.
@@ -403,6 +378,196 @@ jobs:
               python ../tools/ci/prepare_test_evidence.py queue-runtime-env --mode verify --repo-root "$GITHUB_WORKSPACE" --task-root "$RUNNER_TEMP/rc4-queue-private" --shard "${{ matrix.shard }}"
               ;;
           esac
+          diag="$RUNNER_TEMP/diag049"
+          mkdir -m 700 "$diag"
+          cat > "$diag/diag049_timer.py" <<'PYTIMER'
+          """DIAG ONLY. Only the body imports this module. No sessionfinish dependency."""
+          import hashlib, json, os, re, sys, time
+          from pathlib import Path
+
+          root = Path(__file__).parent
+          temp = root.parent
+          legs = {
+              'runtime-a': (2061, 2400, '8178b520e14c8bea175536e953bde6bf0372b3c00167d39b421b26c68642806a', '74e409e36cc837b9151d26283a3817ff9f2490f7d9e0b398665815e24ac0a415'),
+              'invariants-jwt': (492, 1500, 'e0ac765967814c8485537c29d48bcaa3ff121f4808a34367cc1ff11f74cc705e', '92f3ccd668067ae66b90f1d688d1e902c885686a96d1e16e91141190026693d7')
+          }
+          def require(ok):
+              if not ok:
+                  raise ValueError("timing evidence rejected")
+
+          def digest(b):
+              return hashlib.sha256(b).hexdigest()
+
+          def encode(obj):
+              return json.dumps(obj, separators=(",", ":"), allow_nan=False).encode("ascii")
+
+          def order(ids):
+              return digest(("\n".join(ids) + "\n").encode())
+
+          def identity(leg):
+              count, point, ordered, canonical = legs[leg]
+              sha = os.environ["GITHUB_SHA"]
+              q = json.loads((temp / "rc4-queue-private/receipt.json").read_bytes())
+              task = "rc4-{}-{}-{}".format(os.environ["GITHUB_RUN_ID"], os.environ["GITHUB_RUN_ATTEMPT"], leg)
+              require(re.fullmatch("[a-f0-9]{40}", sha) and sha == q["ci_ref"] and leg == q["shard"])
+              require(q["task"] == task == os.environ["CI_TASK_LABEL"])
+              require(q["source_ref"] == "63115ab3a4db48fa06163315dbd2a4889fbd126f" and sha != q["source_ref"])
+              require(q["profile"] == ("test" if leg == "runtime-a" else "staging"))
+              lines = (temp / f"collect-{leg}.txt").read_text(encoding="utf8").splitlines()
+              ids = [s.strip() for s in lines if "::" in s and not s.strip().startswith(("=", "!", "*"))]
+              require(len(ids) == len(set(ids)) == count and order(ids) == ordered and order(sorted(ids)) == canonical)
+              return [leg, sha, q["source_ref"], task, ordered, canonical]
+
+          def verify(leg, start, stop, rc, key):
+              count, point, ordered, _ = legs[leg]
+              require(type(rc) is int and 0 <= rc <= 255)
+              require(type(start) is int and type(stop) is int and 0 < start < stop <= time.monotonic_ns())
+              elapsed = (stop - start) // 1000
+              require(0 < elapsed <= 3600_000_000)
+              src = root / "events"
+              require(src.is_file() and not src.is_symlink() and 0 < src.stat().st_size <= 4_000_000)
+              data = src.read_bytes()
+              require(data.endswith(b"\n"))
+              rows, done, stage, edge, last, interrupt = [], 0, "setup", "begin", 0, None
+              def state():
+                  return dict(completed=done, ordinal=(done+1 if done<count else None),
+                              phase=(stage if edge=="end" else "between"), next_edge=edge if done<count else None,
+                              next_phase=stage if done<count else None, last_boundary=rows[-1] if rows else None)
+              checkpoint = None
+              failures = 0
+              for line in data[:-1].split(b"\n"):
+                  a = json.loads(line)
+                  require(type(a) is list and len(a)==5 and encode(a)==line)
+                  i, phase, kind, us, seal = a
+                  require(type(i) is int and type(us) is int and last <= us <= elapsed)
+                  require(type(phase) is str and type(kind) is str and type(seal) is str)
+                  key = digest(key.encode() + encode(a[:4]))
+                  require(key == seal and interrupt is None)
+                  if us > point*1_000_000 and checkpoint is None:
+                      checkpoint = state()
+                  last = us
+                  if phase == "interrupt":
+                      require(i == 0 and kind == "seen" and rc != 0)
+                      interrupt = us
+                      continue
+                  require(i == done+1 <= count and phase == stage)
+                  if edge == "begin":
+                      require(kind == "begin")
+                      edge = "end"
+                  elif edge == "end":
+                      require(kind == "end")
+                      edge = "result"
+                  else:
+                      require(kind in ("passed","failed","skipped","xfail","xpass"))
+                      failures += int(kind == "failed")
+                      if stage == "teardown":
+                          done += 1
+                          stage = "setup"
+                      else:
+                          stage = "call" if stage == "setup" and kind == "passed" else "teardown"
+                      edge = "begin"
+                  rows.append(a[:4])
+              require(rows and (rc != 0 or not failures))
+              partial = done < count
+              require(not partial or rc in (2, 124, 130, 137, 143))
+              if checkpoint is None:
+                  checkpoint = state() if elapsed >= point*1_000_000 else "ended_before_point"
+              reported = None
+              receipt = temp / f"reconcile-{leg}.json"
+              if receipt.is_file():
+                  r = json.loads(receipt.read_bytes())
+                  reported = r["unique_reported"]
+                  require(r["shard"]==leg and r["canonical_match"] is True and r["pytest_rc"]==rc)
+                  require(type(reported) is int and 0 <= reported <= count)
+                  require(rc != 0 or reported == count)
+              return dict(junit_reported=reported, shard=leg, ci_ref=os.environ["GITHUB_SHA"], ordered_sha256=ordered,
+                          rc=rc, observation_s=point, at_observation=checkpoint, elapsed_us=elapsed,
+                          interrupt_hook_us=interrupt, coverage="PARTIAL" if partial else "COMPLETE",
+                          last=state(), unreported=count-done, events=rows)
+
+          if __name__ == "__main__":
+              mode, leg = sys.argv[1:]
+              anchor = root / "origin"
+              if mode == "check":
+                  identity(leg)
+              elif mode == "start":
+                  with anchor.open("xb") as f:
+                      f.write(encode([leg, time.monotonic_ns()]))
+              elif mode == "read":
+                  raw = anchor.read_bytes()
+                  saved, start = json.loads(raw)
+                  require(saved == leg and raw == encode([leg, start]))
+                  end, status = (root/"stop").read_bytes(), (temp/"pytest-rc.txt").read_bytes()
+                  stop, rc = int(end), int(status)
+                  require(end == encode(stop)+b"\n" and status == encode(rc)+b"\n")
+                  key = digest(raw + encode(identity(leg)))
+                  obj = verify(leg, start, stop, rc, key)
+                  with (root/"checked.json").open("xb") as f:
+                      f.write(encode(obj))
+              else:
+                  require(False)
+          else:
+              # Undo the one-command search path before pytest loads tests or starts workers.
+              path = str(root)
+              parts = os.environ["PYTHONPATH"].split(os.pathsep)
+              require(parts.pop() == path)
+              if parts:
+                  os.environ["PYTHONPATH"] = os.pathsep.join(parts)
+              else:
+                  del os.environ["PYTHONPATH"]
+              if path in sys.path:
+                  sys.path.remove(path)
+              import pytest
+              parent = os.getpid()
+              raw = (root / "origin").read_bytes()
+              leg, start = json.loads(raw)
+              key = digest(raw + encode(identity(leg)))
+              fd = os.open(root/"events", os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_APPEND, 0o600)
+              indices = {}
+
+              def emit(i, phase, kind):
+                  global key
+                  if os.getpid() != parent:
+                      return
+                  row = [i, phase, kind, (time.monotonic_ns()-start)//1000]
+                  key = digest(key.encode()+encode(row))
+                  line = encode(row+[key])+b"\n"
+                  require(os.write(fd, line)==len(line))
+
+              def pytest_collection_finish(session):
+                  ids = [item.nodeid for item in session.items]
+                  require(order(ids) == legs[leg][2])
+                  indices.update((n,i) for i,n in enumerate(ids,1))
+
+              def record(item, phase):
+                  emit(indices[item.nodeid], phase, "begin")
+                  try:
+                      yield
+                  finally:
+                      emit(indices[item.nodeid], phase, "end")
+
+              @pytest.hookimpl(hookwrapper=True, tryfirst=True)
+              def pytest_runtest_setup(item):
+                  yield from record(item, "setup")
+
+              @pytest.hookimpl(hookwrapper=True, tryfirst=True)
+              def pytest_runtest_call(item):
+                  yield from record(item, "call")
+
+              @pytest.hookimpl(hookwrapper=True, tryfirst=True)
+              def pytest_runtest_teardown(item):
+                  yield from record(item, "teardown")
+
+              def pytest_runtest_logreport(report):
+                  result = report.outcome
+                  if hasattr(report,"wasxfail") and result != "failed":
+                      result = "xfail" if result == "skipped" else "xpass"
+                  emit(indices[report.nodeid], report.when, result)
+
+              def pytest_keyboard_interrupt(excinfo):
+                  emit(0, "interrupt", "seen")
+          PYTIMER
+          python -I "$diag/diag049_timer.py" check "${{ matrix.shard }}" > "$diag/check.log" 2>&1
           poetry run python - "$RUNNER_TEMP/connections-${{ matrix.shard }}.csv" <<'PYOBS' &
           import csv, os, sys, time
           import psycopg2
@@ -440,9 +605,11 @@ jobs:
             OBSERVER_ARGS=(-p rc4_staff_credential_observer)
           fi
           echo "shard ${{ matrix.shard }} test body started (raw pytest output goes to private runner staging, never to this console)"
+          python -I "$diag/diag049_timer.py" start "${{ matrix.shard }}" > "$diag/start.log" 2>&1
           set +e
-          timeout --signal=INT --kill-after=60s ${{ matrix.pytest-timeout }} poetry run pytest "${OBSERVER_ARGS[@]}" "${TEST_FILES[@]}" -q --tb=short --junitxml=../junit-${{ matrix.shard }}.xml > "$RUNNER_TEMP/pytest-stdout.txt" 2> "$RUNNER_TEMP/pytest-stderr.txt"
+          PYTHONPATH="${PYTHONPATH:+$PYTHONPATH:}$diag" timeout --signal=INT --kill-after=60s ${{ matrix.pytest-timeout }} poetry run pytest "${OBSERVER_ARGS[@]}" -p diag049_timer "${TEST_FILES[@]}" -q --tb=short --junitxml=../junit-${{ matrix.shard }}.xml > "$RUNNER_TEMP/pytest-stdout.txt" 2> "$RUNNER_TEMP/pytest-stderr.txt"
           rc=$?
+          python -I -c 'import time; print(time.monotonic_ns())' > "$diag/stop"
           set -e
           kill "$OBS_PID" 2>/dev/null || true
           wait "$OBS_PID" 2>/dev/null || true
@@ -477,8 +644,13 @@ jobs:
         if: always()
         run: |
           set -u
-          PUB="$RUNNER_TEMP/publish"
-          mkdir -p "$PUB"
+          umask 077
+          PUB="$RUNNER_TEMP/diag-checked-private"
+          dest="$RUNNER_TEMP/publish"
+          gap="$RUNNER_TEMP/GAP-timing.txt"
+          echo TIMING_UNPROVEN > "$gap"
+          mkdir -m 700 "$PUB" "$dest"
+          cp "$gap" "$dest/GAP-timing.txt"
           SECRETS="${CI_CREDENTIALS_FILE:-}"
           if [ -z "$SECRETS" ] || [ ! -s "$SECRETS" ]; then
             echo "task credential store missing/empty — refusing the ENTIRE payload outlet (no admin-only fallback)"
@@ -566,6 +738,22 @@ jobs:
           sanitize "$RUNNER_TEMP/reconcile-${{ matrix.shard }}.diag.json" "reconcile-${{ matrix.shard }}.sanitized.diag.json" optional allow-empty
           sanitize "$RUNNER_TEMP/rc4-queue-private/receipt.json" "queue-inputs-${{ matrix.shard }}.sanitized.json" optional
           sanitize "$RUNNER_TEMP/rc4-queue-closeout.json" "queue-closeout-${{ matrix.shard }}.sanitized.json" optional
+          # Only the strict projection may leave private staging. No untrusted text on failure.
+          diag="$RUNNER_TEMP/diag049"
+          timing() {
+            test -n "${CI_PG_ADMIN_PASSWORD:-}" || return 1
+            printf '%s  %s\n' 'd1ff8663412a26c9b495406f612b6cdfd1bb0ab7091441340ab89ced2cccbce4' "$diag/diag049_timer.py" | sha256sum -c --status || return 1
+            python -I "$diag/diag049_timer.py" read "${{ matrix.shard }}" || return 1
+            sanitize "$diag/checked.json" timing.json required || return 1
+            test ! -e "$RUNNER_TEMP/GAP-timing.json.txt" || return 1
+            test -s "$PUB/timing.json.receipt.json" || return 1
+            cmp -s "$diag/checked.json" "$PUB/timing.json" || return 1
+            mv "$PUB/timing.json" "$dest/timing.json" || return 1
+            rm "$dest/GAP-timing.txt" "$gap" || return 1
+          }
+          if ! timing > "$RUNNER_TEMP/diag-outlet.log" 2>&1; then
+            echo TIMING_REFUSED
+          fi
           cp "$RUNNER_TEMP"/GAP-*.txt "$PUB"/ 2>/dev/null || true
 
       - name: Upload sanitized shard evidence (never masks the test rc)
@@ -574,7 +762,9 @@ jobs:
         with:
           name: test-evidence-${{ matrix.shard }}-run${{ github.run_id }}-attempt${{ github.run_attempt }}
           if-no-files-found: error
-          path: ${{ runner.temp }}/publish
+          path: |
+            ${{ runner.temp }}/publish/timing.json
+            ${{ runner.temp }}/publish/GAP-timing.txt
 
       - name: Cleanup task-owned resources (exact IDs re-verified before removal)
         if: always()
@@ -629,97 +819,3 @@ jobs:
             exit 1
           fi
           echo "shard ${{ matrix.shard }} green with complete sanitized evidence"
-
-  # Build: Docker image
-  # ---------------------------------------------------------------------------
-  build:
-    name: Build Docker Image
-    needs: test
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish == true && needs.test.result == 'success' }}
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      packages: write
-
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
-
-      - name: Log in to Container Registry
-        uses: docker/login-action@v3
-        with:
-          registry: ${{ env.REGISTRY }}
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Extract metadata
-        id: meta
-        uses: docker/metadata-action@v5
-        with:
-          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
-          tags: |
-            type=sha,prefix=staging-
-            type=raw,value=staging-latest
-
-      - name: Build and push
-        uses: docker/build-push-action@v5
-        with:
-          context: ./backend
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-
-      - name: Build Integrity Gate (Verify Scripts Exist)
-        run: |
-          IMAGE="${{ steps.meta.outputs.tags }}"
-          echo "Verifying critical files in $IMAGE..."
-
-          # Verify seed_demo_data.py exists (required for staging data seeding)
-          echo "Checking /app/scripts/seed_demo_data.py..."
-          docker run --rm $IMAGE ls -la /app/scripts/seed_demo_data.py
-
-          # Verify create_wholesaler.py exists (required for tenant creation)
-          echo "Checking /app/scripts/create_wholesaler.py..."
-          docker run --rm $IMAGE ls -la /app/scripts/create_wholesaler.py
-
-          # Verify onboard_tenant.py exists (required for tenant onboarding)
-          echo "Checking /app/scripts/onboard_tenant.py..."
-          docker run --rm $IMAGE ls -la /app/scripts/onboard_tenant.py
-
-          echo "✅ Build integrity gate passed - all critical scripts verified"
-
-  # ---------------------------------------------------------------------------
-  # Deploy: (mock) — outputs instructions for manual staging deploy
-  # ---------------------------------------------------------------------------
-  deploy:
-    name: Deploy to Staging
-    needs: [test, build]
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish == true && needs.test.result == 'success' && needs.build.result == 'success' }}
-    runs-on: ubuntu-latest
-    environment: staging
-
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Staging deployment summary
-        run: |
-          echo "============================================="
-          echo "  Mpango ERP — Staging Deployment Ready"
-          echo "============================================="
-          echo ""
-          echo "Image: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:staging-latest"
-          echo "Commit: ${{ github.sha }}"
-          echo ""
-          echo "To deploy manually:"
-          echo "  1. SSH into staging server"
-          echo "  2. docker pull ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:staging-latest"
-          echo "  3. docker compose -f docker-compose.prod.yml up -d"
-          echo "  4. bash scripts/reset-staging.sh  # (first time only)"
-          echo ""
-          echo "Or use the production-like local run:"
-          echo "  docker compose -f docker-compose.prod.yml --env-file .env.prod up -d --build"
-          echo ""
